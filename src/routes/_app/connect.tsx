@@ -20,6 +20,7 @@ import type { ConsoleStatus } from '@/lib/types'
 const TOOLS = [
   { id: 'claude-code', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
+  { id: 'antigravity', label: 'Antigravity CLI' },
   { id: 'other', label: 'Other clients' },
 ] as const
 type ToolId = (typeof TOOLS)[number]['id']
@@ -58,7 +59,7 @@ function proxyAddresses(status: ConsoleStatus | undefined) {
   return { options: [...hints].map(([host, h]) => ({ host, hint: h.join(' · ') })), localOnly: false }
 }
 
-/** Setup for Claude Code, Codex and other clients, complete with the proxy's address and a client key. */
+/** Setup for Claude Code, Codex, the Antigravity CLI and other clients, complete with the proxy's address and a client key. */
 function Connect() {
   const { tool = 'claude-code', key: keyIndex = 0 } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
@@ -87,7 +88,7 @@ function Connect() {
 
   return (
     <>
-      <PageHeader title="Connect" description="Point Claude Code, Codex or any other client at the proxy. Every command is complete: copy it and run it." />
+      <PageHeader title="Connect" description="Point Claude Code, Codex, the Antigravity CLI or any other client at the proxy. Every command is complete: copy it and run it." />
 
       <Card>
         <CardHeader>
@@ -187,6 +188,9 @@ function Connect() {
             </TabsContent>
             <TabsContent value="codex">
               <Codex origin={origin} clientKey={shown} shell={shell} setShell={setShell} />
+            </TabsContent>
+            <TabsContent value="antigravity">
+              <Antigravity origin={origin} clientKey={shown} shell={shell} setShell={setShell} />
             </TabsContent>
             <TabsContent value="other">
               <OtherClients origin={origin} clientKey={shown} />
@@ -433,8 +437,8 @@ http_headers = { Authorization = "Bearer ${clientKey}" }
   )
 }
 
-function OtherClients({ origin, clientKey }: { origin: string; clientKey: string }) {
-  const [format, setFormat] = useState<'openai' | 'anthropic' | 'gemini'>('openai')
+/** The proxy's models, a picked one, and a default: the newest id matching `prefer`, else the first model. */
+function useProxyModel(prefer: RegExp) {
   const models = useQuery({
     queryKey: ['console', 'v1', 'models'],
     queryFn: () => consoleApi<{ data?: ProxyModel[] }>('/v1/models'),
@@ -443,14 +447,105 @@ function OtherClients({ origin, clientKey }: { origin: string; clientKey: string
   const [picked, setModel] = useState<string>()
   const list = models.data ?? []
   const has = (id?: string | null) => !!id && list.some((m) => m.id === id)
-  // The newest Claude Sonnet (Gemini model for the Gemini format), else the first model.
-  const newest = (prefix: string) =>
-    list
-      .map((m) => m.id)
-      .filter((id) => id.startsWith(prefix))
-      .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0]
-  const fallback = [newest(format === 'gemini' ? 'gemini-' : 'claude-sonnet-'), list[0]?.id].find(has)
+  const newest = list
+    .map((m) => m.id)
+    .filter((id) => prefer.test(id))
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))[0]
+  const fallback = [newest, list[0]?.id].find(has)
   const model = (has(picked) ? picked : fallback) ?? '<model>'
+  return { list, model, fallback, picked, setModel }
+}
+
+function Antigravity({ origin, clientKey, shell, setShell }: ToolProps) {
+  const { list, model, fallback, picked, setModel } = useProxyModel(/^gemini-\d/)
+  const [choice, setChoice] = useState<'settings' | 'profile'>('settings')
+  const settings = `'{"modelProvider":"gemini"}'`
+  const env =
+    shell === 'posix'
+      ? `export GEMINI_API_KEY=${clientKey}\nexport GOOGLE_GEMINI_BASE_URL=${origin}`
+      : `$env:GEMINI_API_KEY = "${clientKey}"\n$env:GOOGLE_GEMINI_BASE_URL = "${origin}"`
+  const keep =
+    choice === 'settings'
+      ? {
+          code: JSON.stringify({ modelProvider: 'gemini' }, null, 2),
+          file: shell === 'posix' ? '~/.gemini/antigravity-cli/settings.json' : '%USERPROFILE%\\.gemini\\antigravity-cli\\settings.json',
+        }
+      : {
+          code: shell === 'posix' ? `${env}\nalias agy='agy --model gemini-api://${model}'` : env,
+          file: shell === 'posix' ? '~/.zshrc or ~/.bashrc' : '$PROFILE',
+        }
+
+  return (
+    <ol className="space-y-6">
+      <Step
+        n={1}
+        title="Try it in a terminal"
+        description={
+          <>
+            Starts agy through the proxy with the model you pick. agy's own model names don't reach the proxy, so the model goes after{' '}
+            <Code>gemini-api://</Code>. Your Google sign-in stays the default everywhere else.
+          </>
+        }
+      >
+        <ModelPicker models={list} value={fallback || picked ? model : undefined} onChange={setModel} disabled={!list.length} className="h-8 w-64" />
+        <Snippet code={`${env}\nagy --settings ${settings} --model gemini-api://${model}`} label={<Choice value={shell} onChange={setShell} options={SHELLS} />} />
+      </Step>
+      <Step
+        n={2}
+        title="Use it every time"
+        description={
+          <>
+            Add both and every agy runs through the proxy: the line to agy's settings (inside its braces if the file has other settings) and the
+            lines to your shell profile. To go back to your Google sign-in, remove the settings line.
+            {shell !== 'posix' && (
+              <>
+                {' '}
+                Start agy with <Code>--model gemini-api://{model}</Code> as in step 1.
+              </>
+            )}
+          </>
+        }
+      >
+        <Snippet
+          code={keep.code}
+          label={
+            <span className="flex min-w-0 items-center gap-3">
+              <Choice
+                value={choice}
+                onChange={setChoice}
+                options={[
+                  { value: 'settings', label: 'Settings file' },
+                  { value: 'profile', label: 'Shell profile' },
+                ]}
+              />
+              <span className="truncate font-mono">{keep.file}</span>
+            </span>
+          }
+        />
+      </Step>
+      <Step
+        n={3}
+        title="Check the connection"
+        description={
+          <>
+            Send any message. It shows up on the{' '}
+            <Link to="/usage" className="text-link hover:underline">
+              Usage
+            </Link>{' '}
+            page within a few seconds. Gemini and Claude models both work, except Claude models that allow fewer than 65,536 output tokens, such as
+            Haiku 4.5. agy's <Code>/usage</Code>, <Code>/quota</Code> and <Code>/credits</Code> don't work in this mode; the Overview page shows the
+            accounts' limits instead.
+          </>
+        }
+      />
+    </ol>
+  )
+}
+
+function OtherClients({ origin, clientKey }: { origin: string; clientKey: string }) {
+  const [format, setFormat] = useState<'openai' | 'anthropic' | 'gemini'>('openai')
+  // The newest Claude Sonnet (Gemini model for the Gemini format), else the first model.
+  const { list, model, fallback, picked, setModel } = useProxyModel(format === 'gemini' ? /^gemini-/ : /^claude-sonnet-/)
 
   const curl =
     format === 'openai'

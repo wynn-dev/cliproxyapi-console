@@ -41,9 +41,14 @@ export function useLimitSeries(now: number) {
   const name = useAccountNames()
   const files = (credentials.data?.files ?? []).filter((c) => !c.disabled || c.provider === 'claude')
   const providers = new Map(files.map((c) => [c.name, c.provider]))
-  const order = new Map(
-    [...files].sort((a, b) => rank(a.provider) - rank(b.provider) || (b.priority ?? 0) - (a.priority ?? 0) || a.name.localeCompare(b.name)).map((c, i) => [c.name, i]),
-  )
+  // Each account's place among its provider's: a tab shows one provider, so its lines take the first colors.
+  const order = new Map<string, number>()
+  const perProvider = new Map<string, number>()
+  for (const c of [...files].sort((a, b) => rank(a.provider) - rank(b.provider) || (b.priority ?? 0) - (a.priority ?? 0) || a.name.localeCompare(b.name))) {
+    const i = perProvider.get(c.provider) ?? 0
+    order.set(c.name, i)
+    perProvider.set(c.provider, i + 1)
+  }
   const all = history.data ? limitSeries(history.data, providers, now, from) : []
   const hidden = (key: string) => choice?.hidden.includes(key) || (hiddenByDefault(key) && !choice?.shown.includes(key))
   const gauges = new Map<string, Gauge>()
@@ -62,7 +67,8 @@ export function useLimitSeries(now: number) {
   }
   return {
     loading: !history.data || !credentials.data,
-    gauges: [...gauges.values()].filter((g) => g.series.some((s) => s.current)),
+    /** Every visible limit with readings, including ones whose windows all reset since (the chart tabs only those it's asked for). */
+    gauges: [...gauges.values()],
     name,
     accountIndex: (name: string) => order.get(name) ?? 0,
     reserveOf,

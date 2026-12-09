@@ -37,8 +37,10 @@ export interface Window {
 }
 
 export interface Projection {
-  /** Share used per hour at the recent pace; 0 when idle. */
+  /** Share used per hour since the window started; 0 when nothing was used in it. */
   perHour: number
+  /** Too little of the window has passed to tell where it ends: no run-out, no line. */
+  tooEarly?: boolean
   /** When the limit runs out at that pace, if before the reset. */
   runsOutAt?: number
   /** Share left at the reset at that pace, when it lasts. */
@@ -62,6 +64,10 @@ export interface LimitSeries {
 const SAME_RESET_MS = 10 * 60_000
 /** A gap this long between readings was idle: hold the level, then drop at the next reading. */
 const IDLE_GAP_MS = 30 * 60_000
+/** No forecast until this share of a window has passed (a day of a week)... */
+const SETTLE_SHARE = 1 / 7
+/** ...unless this much of the limit is already used. */
+const SETTLE_USED = 0.25
 
 const leftOf = (s: LimitSample) => (s.status === 'exhausted' ? 0 : 1 - Math.min(1, Math.max(0, s.used ?? 0)))
 
@@ -111,17 +117,25 @@ function toWindows(samples: LimitSample[], span: number, from: number): Window[]
   return out
 }
 
-/** Pace over the last day of the window (all of it for a window of a day or less), projected to the reset. */
+/**
+ * The pace so far: share used since the window started over the time since, projected to the reset.
+ * A burst moves it a little and a pause slows it, so it doesn't swing within a day. Until a seventh
+ * of the window has passed, or a quarter of the limit is used, it is too early to tell.
+ */
 function project(w: Window, now: number, span: number): Projection {
   const left = w.points[w.points.length - 1].left
-  const lookback = Math.min(now - w.start, span > DAY ? DAY : span)
-  const from = now - lookback
-  let before = w.points[0].left
-  for (const p of w.points) if (p.t <= from) before = p.left
-  const used = Math.max(0, before - left)
-  const perHour = lookback > 0 ? used / (lookback / 3_600_000) : 0
+  const elapsed = now - w.start
+  // Every drop since the window started full, so use before a reset granted mid-window counts too.
+  let used = 0
+  let prev = 1
+  for (const p of w.points) {
+    used += Math.max(0, prev - p.left)
+    prev = p.left
+  }
+  const perHour = elapsed > 0 ? used / (elapsed / 3_600_000) : 0
   if (left <= 0) return { perHour, runsOutAt: w.points.find((p) => p.left <= 0)?.t }
   if (perHour <= 0) return { perHour: 0, leftAtReset: left }
+  if (elapsed < span * SETTLE_SHARE && used < SETTLE_USED) return { perHour, tooEarly: true }
   const runsOutAt = now + (left / perHour) * 3_600_000
   return runsOutAt < w.resetsAt ? { perHour, runsOutAt } : { perHour, leftAtReset: left - perHour * ((w.resetsAt - now) / 3_600_000) }
 }
@@ -169,7 +183,7 @@ export function limitSeries(samples: LimitSample[], providers: Map<string, strin
 export function projectionEnd(s: LimitSeries): Point | undefined {
   const w = s.current
   const p = s.projection
-  if (!w || !p || s.left <= 0) return undefined
+  if (!w || !p || p.tooEarly || s.left <= 0) return undefined
   if (p.runsOutAt) return { t: p.runsOutAt, left: 0 }
   return { t: w.resetsAt, left: Math.max(0, p.leftAtReset ?? s.left) }
 }

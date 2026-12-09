@@ -11,9 +11,9 @@ import { onShowLimitChart } from './link'
 import { Grid, NowLine, Plot, ReserveLine, TimeAxis, type Scales } from './plot'
 import { useLimitSeries } from './use-series'
 
-/** Account colors, in a fixed order by the account's place in the list (checked apart for color blindness, light and dark). */
+/** Account colors, in a fixed order by the account's place among its provider's (checked apart for color blindness, light and dark). */
 const ACCOUNT_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-7)', 'var(--chart-5)', 'var(--chart-4)']
-/** Past the sixth account, a neutral line rather than a color used twice: the legend names it. */
+/** Past a provider's sixth account, a neutral line rather than a color used twice: the legend names it. */
 const accountColor = (index: number) => ACCOUNT_COLORS[index] ?? 'var(--muted-foreground)'
 
 const linePath = (pts: Point[], s: Scales) => pts.map((p, i) => `${i ? 'L' : 'M'}${s.x(p.t).toFixed(1)},${s.y(p.left).toFixed(1)}`).join('')
@@ -22,7 +22,7 @@ const pct = (left: number) => `${Math.round(left * 100)}%`
 
 /**
  * The Overview's chart of limits going down: one limit at a time, every account a line through its
- * current window, projected at its recent pace to the run-out or the reset.
+ * current window, projected at its pace so far to the run-out or the reset.
  */
 export function LimitTimeline() {
   const now = useNow(60_000)
@@ -47,7 +47,9 @@ export function LimitTimeline() {
     [],
   )
 
-  const g = gauges.find((x) => x.key === pick) ?? gauges[0]
+  // A tab per limit with a running window, and the one a link asked for even if every account's reset since.
+  const tabs = gauges.filter((x) => x.key === pick || x.series.some((s) => s.current))
+  const g = tabs.find((x) => x.key === pick) ?? tabs[0]
   const color = (s: LimitSeries) => accountColor(accountIndex(s.name))
   const shown = g ? g.series.filter((s) => s.current && !off.includes(s.key)) : []
   // From the earliest window's start to the latest reset, and at least an hour either side of now.
@@ -55,7 +57,9 @@ export function LimitTimeline() {
   const x1 = Math.max(...shown.map((s) => s.current!.resetsAt), now + 3_600_000)
   // No reserve covers Antigravity accounts, whose limits share the 5-hour and weekly labels.
   const reserve = g && g.provider !== 'antigravity' ? reserveOf(g.label) : 0
-  const focus = hovered ?? (picked && g?.series.find((s) => s.name === picked)?.key)
+  // Only a drawn line can be picked out: one that reset since isn't, and fading the rest would leave none.
+  const focusKey = hovered ?? (picked && g?.series.find((s) => s.name === picked)?.key)
+  const focus = shown.some((s) => s.key === focusKey) ? focusKey : undefined
   const dim = (s: LimitSeries) => (focus && focus !== s.key ? 0.18 : 1)
 
   return (
@@ -72,7 +76,7 @@ export function LimitTimeline() {
         ) : (
           <>
             <div role="tablist" className="-mt-1 flex flex-wrap gap-x-5 gap-y-1 border-b">
-              {gauges.map((x) => (
+              {tabs.map((x) => (
                 <button
                   key={x.key}
                   type="button"
@@ -88,42 +92,48 @@ export function LimitTimeline() {
                 </button>
               ))}
             </div>
-            <Plot
-              label={`${g.title}: share left per account over time`}
-              x0={x0}
-              x1={x1}
-              height={mobile ? 190 : 230}
-              pad={{ l: 34, r: 6, t: 20, b: 22 }}
-              onHover={setHover}
-              overlay={(s) => hover !== undefined && <Tip s={s} t={hover} now={now} series={shown} name={name} color={color} />}
-            >
-              {(s) => (
-                <>
-                  <Grid s={s} />
-                  <TimeAxis s={s} x0={x0} x1={x1} />
-                  <ReserveLine s={s} at={reserve} />
-                  <NowLine s={s} now={now} />
-                  {shown.map((x) => {
-                    const w = x.current!
-                    const end = projectionEnd(x)
-                    return (
-                      <g key={x.key} opacity={dim(x)} onPointerEnter={() => setHovered(x.key)} onPointerLeave={() => setHovered(undefined)}>
-                        {/* The reset: back to full. */}
-                        <line x1={s.x(w.resetsAt)} x2={s.x(w.resetsAt)} y1={s.y(end?.t === w.resetsAt ? end.left : 0)} y2={s.y(1)} stroke={color(x)} strokeOpacity={0.45} strokeWidth={1} />
-                        <circle cx={s.x(w.resetsAt)} cy={s.y(1)} r={2.5} fill={color(x)} />
-                        {end && <path d={`M${s.x(now)},${s.y(x.left)}L${s.x(end.t)},${s.y(end.left)}`} stroke={color(x)} strokeWidth={1.5} strokeDasharray="3 3" fill="none" />}
-                        <path d={linePath(w.points, s)} stroke={color(x)} strokeWidth={2} fill="none" strokeLinejoin="round" strokeLinecap="round" />
-                        {/* A wider, invisible stroke to hover. */}
-                        <path d={linePath(w.points, s)} stroke="transparent" strokeWidth={12} fill="none" />
-                        {end?.left === 0 && <circle cx={s.x(end.t)} cy={s.y(0)} r={4} fill={color(x)} stroke="var(--background)" strokeWidth={2} />}
-                        <circle cx={s.x(now)} cy={s.y(x.left)} r={4} fill={color(x)} stroke="var(--background)" strokeWidth={2} />
-                      </g>
-                    )
-                  })}
-                  {hover !== undefined && <line x1={s.x(hover)} x2={s.x(hover)} y1={s.top} y2={s.bottom} stroke="var(--foreground)" strokeOpacity={0.4} strokeWidth={1} shapeRendering="crispEdges" />}
-                </>
-              )}
-            </Plot>
+            {!g.series.some((x) => x.current) ? (
+              <p className="grid place-items-center text-sm text-muted-foreground" style={{ height: mobile ? 190 : 230 }}>
+                No window running: every account is full since its reset.
+              </p>
+            ) : (
+              <Plot
+                label={`${g.title}: share left per account over time`}
+                x0={x0}
+                x1={x1}
+                height={mobile ? 190 : 230}
+                pad={{ l: 34, r: 6, t: 20, b: 22 }}
+                onHover={setHover}
+                overlay={(s) => hover !== undefined && <Tip s={s} t={hover} now={now} series={shown} name={name} color={color} />}
+              >
+                {(s) => (
+                  <>
+                    <Grid s={s} />
+                    <TimeAxis s={s} x0={x0} x1={x1} />
+                    <ReserveLine s={s} at={reserve} />
+                    <NowLine s={s} now={now} />
+                    {shown.map((x) => {
+                      const w = x.current!
+                      const end = projectionEnd(x)
+                      return (
+                        <g key={x.key} opacity={dim(x)} onPointerEnter={() => setHovered(x.key)} onPointerLeave={() => setHovered(undefined)}>
+                          {/* The reset: back to full. */}
+                          <line x1={s.x(w.resetsAt)} x2={s.x(w.resetsAt)} y1={s.y(end?.t === w.resetsAt ? end.left : 0)} y2={s.y(1)} stroke={color(x)} strokeOpacity={0.45} strokeWidth={1} />
+                          <circle cx={s.x(w.resetsAt)} cy={s.y(1)} r={2.5} fill={color(x)} />
+                          {end && <path d={`M${s.x(now)},${s.y(x.left)}L${s.x(end.t)},${s.y(end.left)}`} stroke={color(x)} strokeWidth={1.5} strokeDasharray="3 3" fill="none" />}
+                          <path d={linePath(w.points, s)} stroke={color(x)} strokeWidth={2} fill="none" strokeLinejoin="round" strokeLinecap="round" />
+                          {/* A wider, invisible stroke to hover. */}
+                          <path d={linePath(w.points, s)} stroke="transparent" strokeWidth={12} fill="none" />
+                          {end?.left === 0 && <circle cx={s.x(end.t)} cy={s.y(0)} r={4} fill={color(x)} stroke="var(--background)" strokeWidth={2} />}
+                          <circle cx={s.x(now)} cy={s.y(x.left)} r={4} fill={color(x)} stroke="var(--background)" strokeWidth={2} />
+                        </g>
+                      )
+                    })}
+                    {hover !== undefined && <line x1={s.x(hover)} x2={s.x(hover)} y1={s.top} y2={s.bottom} stroke="var(--foreground)" strokeOpacity={0.4} strokeWidth={1} shapeRendering="crispEdges" />}
+                  </>
+                )}
+              </Plot>
+            )}
             <ul className="divide-y border-t">
               {g.series.map((x) => {
                 const o = outcome(x, now)
@@ -170,6 +180,7 @@ function outcome(s: LimitSeries, now: number): { text: string; tone: Tone } {
   if (!w || !p) return { text: 'Full · unused since it reset', tone: 'idle' }
   const reset = fmtAt(w.resetsAt, now)
   if (s.left <= 0) return { text: `Out until ${reset}`, tone: 'bad' }
+  if (p.tooEarly) return { text: `Too early to forecast · resets ${reset}`, tone: 'idle' }
   if (p.runsOutAt) {
     const h = Math.round((w.resetsAt - p.runsOutAt) / 3_600_000)
     return { text: `Runs out ${fmtAbout(p.runsOutAt, now)}${h >= 1 ? ` · ${h >= 48 ? `${Math.round(h / 24)}d` : `${h}h`} early` : ''}`, tone: 'warn' }
@@ -198,7 +209,7 @@ function Tip({ s, t, now, series, name, color }: { s: Scales; t: number; now: nu
     >
       <div className="mb-1 text-muted-foreground">
         {format(t, 'EEE d MMM, HH:mm')}
-        {t > now && ' · at this pace'}
+        {t > now && ' · at the pace so far'}
       </div>
       {rows.map(({ x, v }) => (
         <div key={x.key} className="flex items-center gap-2 py-0.5">

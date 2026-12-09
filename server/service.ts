@@ -1,19 +1,18 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { PACKAGE, env, paths } from './env.ts'
-import { appDirs, rollback } from './self-update.ts'
+import { env, paths } from './env.ts'
+import { BIN, appDirs, commandIn, installNext, rollback } from './self-update.ts'
 import { consoleUrls } from './urls.ts'
+import { VERSION, inBinary } from './version.ts'
 
 /** Installs the console as a background service: systemd on Linux, launchd on macOS. */
 
 const NAME = 'cpa-console'
 const LABEL = 'com.github.wynn-dev.cliproxyapi-console'
-const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
 
-const run = (cmd: string, args: string[], quiet = false) =>
-  execFileSync(cmd, args, { stdio: quiet ? 'ignore' : 'inherit' })
+const run = (cmd: string, args: string[], quiet = false) => execFileSync(cmd, args, { stdio: quiet ? 'ignore' : 'inherit' })
 
 const isRoot = () => process.getuid?.() === 0
 const systemctl = (...args: string[]) => run('systemctl', isRoot() ? args : ['--user', ...args])
@@ -23,50 +22,43 @@ const plistPath = () => path.join(os.homedir(), 'Library/LaunchAgents', `${LABEL
 const launchdTarget = () => `gui/${process.getuid?.()}`
 
 /**
- * The service runs from its own install in the data directory, never from the npx cache (which is
- * pruned at will). From an installed package, that install is the newest nightly; from a source
- * checkout, it is the local build.
+ * The service runs its own copy of the binary in <data>/app, which in-UI updates replace (see
+ * self-update.ts): this binary, or, run from a source checkout or the old npm package, the newest edge
+ * build.
  */
-function installedEntry() {
+async function installApp() {
   const { app, next, prev } = appDirs()
-  const fromSource = path.basename(path.dirname(paths.root)) !== 'node_modules'
-  let spec = `${PACKAGE}@latest`
-  let tmp: string | undefined
-  if (fromSource) {
-    if (!fs.existsSync(path.join(paths.root, 'dist-server/cli.js')) || !fs.existsSync(path.join(paths.root, 'dist'))) {
-      throw new Error('Run `pnpm build` before installing the service from a source checkout.')
-    }
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cpa-console-pack-'))
-    const out = execFileSync(npm, ['pack', '--ignore-scripts', '--pack-destination', tmp, '--loglevel=error'], { cwd: paths.root, encoding: 'utf8' })
-    spec = path.join(tmp, out.trim().split('\n').pop()!)
+  fs.rmSync(next, { recursive: true, force: true })
+  if (inBinary) {
+    console.log(`  Copying cliproxyui ${VERSION} into the data directory…`)
+    fs.mkdirSync(next, { recursive: true })
+    fs.copyFileSync(process.execPath, path.join(next, BIN))
+    fs.chmodSync(path.join(next, BIN), 0o755)
+    fs.writeFileSync(path.join(next, 'version'), `${VERSION}\n`)
+  } else {
+    console.log('  Downloading the latest edge build into the data directory…')
+    console.log(`  Installed ${await installNext()}.`)
   }
-
-  console.log(fromSource ? '  Installing this build into the data directory…' : '  Installing the latest nightly into the data directory…')
   fs.rmSync(app, { recursive: true, force: true })
   // A version kept by an earlier in-UI update is not the one this install replaces, so Roll back must not offer it.
   fs.rmSync(prev, { recursive: true, force: true })
-  fs.rmSync(next, { recursive: true, force: true })
-  fs.mkdirSync(app, { recursive: true })
-  fs.writeFileSync(path.join(app, 'package.json'), '{ "private": true }\n')
-  try {
-    execFileSync(npm, ['install', spec, '--omit=dev', '--prefer-online', '--no-audit', '--no-fund', '--loglevel=error'], {
-      cwd: app,
-      stdio: 'inherit',
-    })
-  } finally {
-    if (tmp) fs.rmSync(tmp, { recursive: true, force: true })
-  }
-  return path.join(app, 'node_modules', PACKAGE, 'dist-server/cli.js')
+  fs.renameSync(next, app)
+  return commandIn(app)!
 }
 
 function environment(): Record<string, string> {
   const vars: Record<string, string> = { CPA_CONSOLE_DATA: paths.data, PORT: String(env.port), HOST: env.host, CPA_CONSOLE_SERVICE: '1' }
   // Carried into the service, so `CPA_CONSOLE_DISABLE_UPDATE=1 cliproxyui service install` keeps it off.
   if (env.updateDisabled) vars.CPA_CONSOLE_DISABLE_UPDATE = '1'
+  if (process.env.CPA_CONSOLE_DOWNLOAD_URL) vars.CPA_CONSOLE_DOWNLOAD_URL = process.env.CPA_CONSOLE_DOWNLOAD_URL
   return vars
 }
 
-export function systemdUnit(entry: string) {
+/** systemd splits ExecStart on spaces, so a path with one is quoted. */
+const execStart = (command: string[]) =>
+  `ExecStart=${[...command, 'start', '--no-open'].map((a) => (/[\s"\\]/.test(a) ? `"${a.replace(/(["\\])/g, '\\$1')}"` : a)).join(' ')}`
+
+export function systemdUnit(command: string[]) {
   const vars = Object.entries(environment())
     .map(([k, v]) => `Environment=${k}=${v}`)
     .join('\n')
@@ -76,7 +68,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=${process.execPath} ${entry} start --no-open
+${execStart(command)}
 ${vars}
 Restart=on-failure
 RestartSec=3
@@ -89,8 +81,15 @@ WantedBy=${isRoot() ? 'multi-user.target' : 'default.target'}
 `
 }
 
-export function launchdPlist(entry: string) {
-  const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;')
+
+const programArguments = (command: string[]) =>
+  `<key>ProgramArguments</key>
+  <array>
+${[...command, 'start', '--no-open'].map((a) => `    <string>${esc(a)}</string>`).join('\n')}
+  </array>`
+
+export function launchdPlist(command: string[]) {
   const vars = Object.entries(environment())
     .map(([k, v]) => `    <key>${k}</key><string>${esc(v)}</string>`)
     .join('\n')
@@ -100,13 +99,7 @@ export function launchdPlist(entry: string) {
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${LABEL}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${esc(process.execPath)}</string>
-    <string>${esc(entry)}</string>
-    <string>start</string>
-    <string>--no-open</string>
-  </array>
+  ${programArguments(command)}
   <key>EnvironmentVariables</key>
   <dict>
 ${vars}
@@ -120,6 +113,40 @@ ${vars}
 `
 }
 
+/** A systemd unit running `command` instead, everything else (and any edits made to it) kept. */
+export const repointUnit = (unit: string, command: string[]) => unit.replace(/^ExecStart=.*$/m, () => execStart(command))
+
+/** A launchd plist running `command` instead, everything else kept. */
+export const repointPlist = (plist: string, command: string[]) =>
+  plist.replace(/<key>ProgramArguments<\/key>\s*<array>[\s\S]*?<\/array>/, () => programArguments(command))
+
+/**
+ * Points the installed service at `command`, for an update or rollback that moves between the binary
+ * and an npm install. Nothing changes when it already runs it. systemd starts the new command on the
+ * console's restart; launchd only reads a plist when it is loaded, so the job is reloaded from outside
+ * once the console is down.
+ */
+export function repointService(command: string[]) {
+  assertSupported()
+  if (process.platform === 'linux') {
+    const unit = fs.readFileSync(unitPath(), 'utf8')
+    const next = repointUnit(unit, command)
+    if (next === unit) return
+    fs.writeFileSync(unitPath(), next)
+    systemctl('daemon-reload')
+  } else {
+    const plist = fs.readFileSync(plistPath(), 'utf8')
+    const next = repointPlist(plist, command)
+    if (next === plist) return
+    fs.writeFileSync(plistPath(), next)
+    // Its own session, so launchd stopping the console does not stop this too.
+    spawn('/bin/sh', ['-c', `sleep 2; launchctl bootout "$1/$2"; launchctl bootstrap "$1" "$3"`, 'sh', launchdTarget(), LABEL, plistPath()], {
+      detached: true,
+      stdio: 'ignore',
+    }).unref()
+  }
+}
+
 function assertSupported() {
   if (process.platform !== 'linux' && process.platform !== 'darwin') {
     throw new Error('Service install supports Linux (systemd) and macOS (launchd). On other systems, run `cliproxyui start` with your own supervisor.')
@@ -130,11 +157,11 @@ export async function installService() {
   assertSupported()
   uninstallService(true)
   fs.mkdirSync(paths.data, { recursive: true })
-  const entry = installedEntry()
+  const command = await installApp()
 
   if (process.platform === 'linux') {
     fs.mkdirSync(path.dirname(unitPath()), { recursive: true })
-    fs.writeFileSync(unitPath(), systemdUnit(entry))
+    fs.writeFileSync(unitPath(), systemdUnit(command))
     systemctl('daemon-reload')
     systemctl('enable', '--now', NAME)
     if (!isRoot()) {
@@ -147,7 +174,7 @@ export async function installService() {
     }
   } else {
     fs.mkdirSync(path.dirname(plistPath()), { recursive: true })
-    fs.writeFileSync(plistPath(), launchdPlist(entry))
+    fs.writeFileSync(plistPath(), launchdPlist(command))
     run('launchctl', ['bootstrap', launchdTarget(), plistPath()])
   }
 
@@ -178,48 +205,19 @@ export function uninstallService(quiet = false) {
   if (!quiet) console.log(`Removed the ${NAME} service. Your data in ${paths.data} was kept.`)
 }
 
+const installed = () => fs.existsSync(process.platform === 'linux' ? unitPath() : plistPath())
+
 /** Switches the service back to the console version it ran before its last update, and restarts it. */
 export async function rollbackService() {
   assertSupported()
-  // Checked against the Node the service runs, not the one running this command (npx's).
-  const node = serviceNode()
-  let nodeVersion: string | undefined
-  if (node) {
-    try {
-      nodeVersion = execFileSync(node, ['-p', 'process.versions.node'], { encoding: 'utf8' }).trim()
-    } catch {
-      throw new Error(`The service's Node (${node}) does not run.`)
-    }
-  }
-  const version = await rollback({ node, nodeVersion })
+  const version = await rollback((command) => installed() && repointService(command))
   console.log(`  Switched the service's install to ${version}.`)
-  if (process.platform === 'linux' ? !fs.existsSync(unitPath()) : !fs.existsSync(plistPath())) {
-    return console.log('  The service is not installed, so nothing was restarted.')
-  }
+  if (!installed()) return console.log('  The service is not installed, so nothing was restarted.')
   if (process.platform === 'linux') systemctl('restart', NAME)
   else run('launchctl', ['kickstart', '-k', `${launchdTarget()}/${LABEL}`])
   console.log(`  Restarted ${NAME}.`)
   await printWhenReady()
 }
-
-/** The Node the installed service runs with, if it is installed. */
-function serviceNode() {
-  try {
-    return process.platform === 'linux' ? unitNode(fs.readFileSync(unitPath(), 'utf8')) : plistNode(fs.readFileSync(plistPath(), 'utf8'))
-  } catch {
-    return undefined
-  }
-}
-
-/** The program a systemd unit's ExecStart runs, as systemdUnit() writes it. */
-export const unitNode = (unit: string) => unit.match(/^ExecStart=(\S+)/m)?.[1]
-
-/** The program a launchd plist runs, as launchdPlist() writes it. */
-export const plistNode = (plist: string) =>
-  plist
-    .match(/<key>ProgramArguments<\/key>\s*<array>\s*<string>([^<]*)<\/string>/)?.[1]
-    ?.replace(/&lt;/g, '<')
-    .replace(/&amp;/g, '&')
 
 export function serviceStatus() {
   assertSupported()

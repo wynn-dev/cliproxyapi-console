@@ -31,7 +31,7 @@ jobs:
           key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
       - if: steps.deps.outputs.cache-hit != 'true'
         uses: pnpm/action-setup@v4
-      # --ignore-scripts: no check needs the build that `prepare` runs.
+      # --ignore-scripts: the checks need no install scripts.
       - if: steps.deps.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile --ignore-scripts
       - if: github.event_name == 'pull_request'

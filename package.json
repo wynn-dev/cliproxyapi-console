@@ -16,23 +16,16 @@
     "console",
     "dashboard"
   ],
+  "private": true,
   "type": "module",
-  "bin": {
-    "cliproxyui": "dist-server/cli.js"
-  },
-  "files": [
-    "dist",
-    "dist-server"
-  ],
   "engines": {
     "node": ">=22.13"
   },
   "packageManager": "pnpm@12.6.0",
   "scripts": {
     "dev": "concurrently -k -n server,web -c blue,magenta \"NODE_ENV=development node --watch-path=server server/cli.ts --no-open\" \"vite\"",
-    "build": "tsc -b && vite build && tsc -p tsconfig.server.json",
-    "start": "node dist-server/cli.js",
-    "prepare": "npm run build",
+    "build": "vite build && node scripts/build.ts",
+    "start": "node server/cli.ts",
     "lint": "oxlint",
     "typecheck": "node -e \"import('vite').then((v) => v.resolveConfig({}, 'build'))\" && tsc -b && tsc -p tsconfig.server.json --noEmit",
     "test": "node --test 'test/*.test.ts'"

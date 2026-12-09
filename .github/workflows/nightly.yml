@@ -1,6 +1,10 @@
-name: Nightly
+name: Final npm release
 
-# Every merge to main publishes a new build to npm under the default `latest` tag.
+# The console ships as a binary from the edge release now (edge.yml); npm publishing has stopped. This
+# publishes the npm package one last time, as the next 0.1.0-nightly.N so consoles installed from npm
+# offer it as an update. Its own Update then moves the install onto the binary in place: same data
+# directory, the service pointed at the binary. It skips once npm has that build, and is removed in a
+# follow-up. (The file keeps its name: npm's trusted publishing is set up for it.)
 on:
   push:
     branches: [main]
@@ -10,28 +14,41 @@ permissions:
   id-token: write # npm trusted publishing: no token, provenance included
 
 concurrency:
-  group: nightly
-  cancel-in-progress: true
+  group: npm-final
 
 jobs:
-  nightly:
+  npm:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - name: Check whether npm has the final build
+        id: check
+        run: |
+          if [ "$(npm view cliproxyui@latest binaryMove 2>/dev/null)" = true ]; then
+            echo "npm's latest already moves installs onto the binary; nothing to publish."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.check.outputs.skip != 'true'
+        uses: actions/checkout@v5
+      - if: steps.check.outputs.skip != 'true'
+        uses: pnpm/action-setup@v4
+      - if: steps.check.outputs.skip != 'true'
+        uses: actions/setup-node@v5
         with:
           node-version: 24
+          cache: pnpm
           registry-url: https://registry.npmjs.org
-      # `prepare` builds the SPA and the server.
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
-
-      # A unique version per build, so npm accepts it and the console can tell nightlies apart.
-      - name: Publish
+      - if: steps.check.outputs.skip != 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      # The SPA, and the server as JavaScript for Node (the package's bin).
+      - if: steps.check.outputs.skip != 'true'
+        run: pnpm vite build && pnpm tsc -p tsconfig.server.json
+      - if: steps.check.outputs.skip != 'true'
+        name: Publish
         run: |
-          version="$(node -p 'require("./package.json").version.split("-")[0]')-nightly.${{ github.run_number }}"
+          last="$(npm view cliproxyui@latest version)"
+          version="${last%%-*}-nightly.$(( ${last##*-nightly.} + 1 ))"
+          npm pkg delete private
+          npm pkg set bin.cliproxyui=dist-server/cli.js 'files[]=dist' 'files[]=dist-server'
+          npm pkg set binaryMove=true --json
           npm version "$version" --no-git-tag-version
           npm publish --ignore-scripts --tag latest

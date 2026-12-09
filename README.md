@@ -55,11 +55,15 @@ The screenshots show a demo setup with made-up accounts and traffic.
 
 ## Quick start
 
-Requires Node.js 22.13 or newer.
-
 ```sh
-npx cliproxyui
+curl -fsSL https://raw.githubusercontent.com/wynn-dev/cliproxyapi-console/main/install.sh | sh
+cliproxyui
 ```
+
+The first line installs `cliproxyui`, a single binary for Linux and macOS (x64 and arm64) with nothing else to install,
+into `~/.local/bin` (no sudo; `CPA_CONSOLE_INSTALL_DIR` picks another directory). It downloads the newest build from
+the [edge release](https://github.com/wynn-dev/cliproxyapi-console/releases/tag/edge) and checks it against the
+release's `SHA256SUMS`. The second starts the console.
 
 The console prints a setup link (and opens it if it can). Open it and pick the proxy port. The management key is
 pre-generated, so save it, then click **Start CLIProxyAPI**. CPA is already downloading in the background while you
@@ -140,12 +144,13 @@ client key can read every account's name and limits this way; wrong keys count t
 ### Keep it running
 
 ```sh
-npx cliproxyui service install
+cliproxyui service install
 ```
 
 This installs a background service that starts at boot: systemd on Linux (a user service, or a system service when
-run as root) and launchd on macOS. It installs the latest nightly into the data directory, so it never depends on the
-npx cache. `service status` and `service uninstall` do what you'd expect; uninstalling keeps your data.
+run as root) and launchd on macOS. It copies the binary into the data directory (`app/cliproxyui`) and runs that copy,
+so the service updates itself from the UI and doesn't change when the one in `~/.local/bin` does. `service status` and
+`service uninstall` do what you'd expect; uninstalling keeps your data.
 
 The console restarts CLIProxyAPI when it exits, and also when it is still running but has stopped answering for about a
 minute. The Overview page says when that happened.
@@ -164,32 +169,42 @@ alerts on the status code (set retries to 1, so one slow check doesn't alert); t
 
 ### Updating
 
-The console is a rolling nightly: every merge to `main` publishes a new build to npm under the default `latest` tag.
-When a newer build exists, the console's sidebar shows **Update available**.
+Every merge to `main` publishes a new build to the rolling `edge` release on GitHub, as `0.1.0-edge.N`. When a newer
+build exists, the console's sidebar shows **Update available**.
 
-Running as a service, the dialog updates in one click. The console installs that exact build beside the running one, in
-`app-next` in the data directory, and checks it before switching: it must report the right `--version` and its Node
-`engines` must accept the Node the service runs with. If the install or a check fails, the console keeps running the
-current version and the dialog shows why. Otherwise it moves the new build to `app`, keeps the old one as `app-prev`, and
-exits so the service manager starts it again on the new build. The console and CLIProxyAPI are down for a few seconds;
-the dialog reconnects and reloads the page once the new version answers.
+Running as a service, the dialog updates in one click. The console downloads the newest build beside the running one,
+into `app-next` in the data directory, and checks it before switching: it must match the release's `SHA256SUMS` and
+start and report its `--version`. If the download or a check fails, the console keeps running the current version and
+the dialog shows why. Otherwise it moves the new build to `app`, keeps the old one as `app-prev`, and exits so the
+service manager starts it again on the new build. The console and CLIProxyAPI are down for a few seconds; the dialog
+reconnects and reloads the page once the new version answers.
 
 **Roll back** in the same dialog (open it from the console version in the sidebar) switches back to `app-prev` and
 restarts. A rollback keeps the version it replaced as `app-prev`, so it can be undone the same way. If the new build
 doesn't come up, roll back on the server:
 
 ```sh
-npx cliproxyui service rollback [--data <dir>]
+cliproxyui service rollback [--data <dir>]
 ```
 
 To turn off updating from the UI, set `CPA_CONSOLE_DISABLE_UPDATE=1` when installing the service
-(`CPA_CONSOLE_DISABLE_UPDATE=1 npx cliproxyui service install`, which writes it into the service) or in the service's
+(`CPA_CONSOLE_DISABLE_UPDATE=1 cliproxyui service install`, which writes it into the service) or in the service's
 environment. The dialog then shows the command instead, and the update and rollback endpoints refuse.
 
 A foreground run, and a service with in-UI updates turned off, show the exact command instead, including any `--data`,
-`--port` or `--host` options the console runs with. For a service, that re-runs `service install`, which reinstalls the
-latest nightly and keeps your data. For a foreground run, stop the console and run the npx command again; npx fetches
-the new build.
+`--port` or `--host` options the console runs with: the install line above, which replaces the binary in
+`~/.local/bin`, followed by `service install` for a service (it installs that build and keeps your data). For a
+foreground run, stop the console and start it again after.
+
+#### Moving from npm
+
+The console used to ship on npm (`npx cliproxyui`, builds named `0.1.0-nightly.N`). Its last npm build moves a service
+installed from npm onto the binary: click **Update available** to get that build, then **Update** again. The second
+update installs the edge binary into `app` in the same data directory and points the service (its systemd unit's
+`ExecStart`, or the launchd plist) at it; your data, settings and accounts stay as they are. **Roll back** goes back to
+the npm build the same way. Or, from a shell, run the install line and then `~/.local/bin/cliproxyui service install`
+with the options the service ran with; it keeps the data too. A foreground `npx cliproxyui` moves by running the
+install line and starting `cliproxyui` instead.
 
 CLIProxyAPI updates separately, from the Overview page; the binary it replaces is kept as `bin/cli-proxy-api.old` in
 the data directory, so you can stop CPA and move it back if a release misbehaves.
@@ -210,6 +225,7 @@ cliproxyui service install|uninstall|status|rollback [same options]
 | | `USAGE_RETENTION_DAYS` | | Days of request and limit history to keep; unset or `0` keeps it forever |
 | | `GITHUB_TOKEN` | | Optional; avoids GitHub API rate limits when checking for CPA releases |
 | | `CPA_CONSOLE_DISABLE_UPDATE` | | Set to `1` to turn off updating the console from its UI (see [Updating](#updating)) |
+| | `CPA_CONSOLE_DOWNLOAD_URL` | | A mirror of the edge release's files, for updates and `install.sh` |
 
 ## Security notes
 
@@ -224,7 +240,7 @@ cliproxyui service install|uninstall|status|rollback [same options]
 ## Development
 
 ```sh
-pnpm install          # also builds, via `prepare`
+pnpm install
 CPA_CONSOLE_DATA=/tmp/cpa-dev pnpm dev
 ```
 
@@ -234,6 +250,10 @@ printed by the server works there too if you change its port to 5173.
 Stack: Vite, React 19, TanStack Router / Query / Table, shadcn/ui (Radix, Tailwind v4) and Recharts; the server is
 Hono on Node, with `node:sqlite` for usage history. `pnpm test` runs the tests in `test/` with `node --test`; CI runs
 them on every pull request.
+
+`pnpm build` builds the SPA and the binary for this machine into `release/` (`node scripts/build.ts --all` builds every
+platform, from any of them). The binary is a Node single executable application: the server bundled into one file, the
+SPA embedded beside it, injected into a pinned Node 24.
 
 ## License
 

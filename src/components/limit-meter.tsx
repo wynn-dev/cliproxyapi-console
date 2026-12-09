@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Countdown } from '@/components/credentials/status'
 import { holdLabel, reserveHold } from '@/components/credentials/lib'
+import { showLimitChart, type LimitChartRequest } from '@/components/limit-history/link'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { fmtAgo, fmtWhen } from '@/lib/format'
 import { RESERVE_WINDOWS, gaugeKey, limitWindows, type LimitReading, type LimitWindow, type PoolLimit } from '@/lib/limits'
@@ -50,7 +51,8 @@ export function AccountMeters({
   now,
   detailed,
   hidden,
-  columns,
+  lines,
+  expected,
   className,
 }: {
   account: Credential
@@ -65,8 +67,13 @@ export function AccountMeters({
   detailed?: boolean
   /** Gauges left out, by gaugeKey (the Overview's choice). */
   hidden?: ReadonlySet<string>
-  /** Lay the meters out as table cells, one per limit label in this order, each on one line. */
-  columns?: string[]
+  /** One line per limit (label, percent, bar, reset), for the Overview's account rows. */
+  lines?: boolean
+  /**
+   * Limits the account has but may never have reported, to say so on a line of their own: Claude's
+   * Fable limit, shown once any account shows one.
+   */
+  expected?: string[]
   className?: string
 }) {
   const agy = useQuery({ ...queries.agy(), enabled: c.provider === 'antigravity' }).data
@@ -93,11 +100,13 @@ export function AccountMeters({
   const fable = reserve?.fable?.[c.name]
   const fableHeld = fable && { label: fable.billing ? 'Paid extra usage' : 'Reserved', until: fable.until }
 
-  // Every gauge it has is left out: blank cells in a table, nothing otherwise.
-  if (!windows.length && all.length) return columns ? columns.map((label) => <span key={label} aria-hidden className="max-md:hidden" />) : null
-  if (!windows.length) {
+  // Limits it should have but never reported, other than those left out.
+  const unreported = (expected ?? []).filter((l) => !all.some((m) => m.w.label === l) && !hidden?.has(gaugeKey(c.provider, l)))
+  // Every gauge it has is left out.
+  if (!windows.length && !unreported.length && all.length) return null
+  if (!windows.length && !unreported.length) {
     return (
-      <p className={cn('text-xs text-muted-foreground', columns && 'col-span-full self-center', className)}>
+      <p className={cn('text-xs text-muted-foreground', lines && 'pt-0.5', className)}>
         {c.provider === 'antigravity'
           ? antigravityNote(agy, c)
           : ['claude', 'codex'].includes(c.provider)
@@ -121,29 +130,31 @@ export function AccountMeters({
         reserve={id ? reserve?.limits[id] : isFable ? reserve?.limits.fable : undefined}
         held={held && heldOn(w) ? held : isFable ? fableHeld : undefined}
         detailed={detailed}
-        inline={!!columns}
+        line={lines}
+        chart={lines ? { gauge: gaugeKey(c.provider, w.label), account: c.name } : undefined}
       />
     )
   }
-  if (columns) {
-    return columns.map((label) => {
-      const m = meters.find((x) => x.w.label === label)
-      if (m) return meter(m)
-      // Every Claude account has a Fable limit: one never reported says so rather than leaving a gap.
-      if (c.provider === 'claude' && label === 'Fable') return <NotReported key={label} label={label} />
-      return <span key={label} aria-hidden className="max-md:hidden" />
-    })
+  if (lines) {
+    return (
+      <div className={cn('min-w-0 space-y-1.5', className)}>
+        {meters.map(meter)}
+        {unreported.map((label) => (
+          <NotReported key={label} label={label} />
+        ))}
+      </div>
+    )
   }
   return <div className={cn('grid grid-cols-2 gap-x-6 gap-y-3', className)}>{meters.map(meter)}</div>
 }
 
-/** A limit the account has but has never reported, in its table cell. */
+/** A limit the account has but has never reported, on its line. */
 function NotReported({ label }: { label: string }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <div className="flex min-w-0 cursor-default items-center gap-2 text-[0.8rem] text-muted-foreground">
-          <span className="w-14 shrink-0 md:hidden">{label}</span>
+          <LineLabel label={label} />
           <span>Not reported</span>
         </div>
       </TooltipTrigger>
@@ -152,6 +163,78 @@ function NotReported({ label }: { label: string }) {
         serves one.
       </TooltipContent>
     </Tooltip>
+  )
+}
+
+/** How a limit is named at the start of its line: the 5-hour limit spelled out. */
+const lineLabel = (label: string) => label.replace(/(^| · )5h$/, '$15-hour')
+
+/** The label, which opens the chart of this limit over time when it has one. */
+function LineLabel({ label, chart }: { label: string; chart?: LimitChartRequest }) {
+  const text = lineLabel(label)
+  const className = 'w-36 shrink-0 truncate text-left text-xs text-muted-foreground md:w-38'
+  if (!chart) {
+    return (
+      <span className={className} title={text}>
+        {text}
+      </span>
+    )
+  }
+  return (
+    <button
+      type="button"
+      title={`${text}: chart over time`}
+      aria-label={`Chart ${text} over time`}
+      className={cn(className, 'rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50')}
+      onClick={(e) => {
+        // Not the account row's own click, which opens the account panel.
+        e.stopPropagation()
+        showLimitChart(chart)
+      }}
+    >
+      {text}
+    </button>
+  )
+}
+
+/**
+ * One limit on one line: its label, the percent left, the bar, and the reset or hold. Every line has
+ * the same widths, so the bars of all accounts line up into one column.
+ */
+function MeterLine({
+  label,
+  pct,
+  tone,
+  reserve,
+  pctClass,
+  end,
+  endClass,
+  chart,
+  ...props
+}: React.ComponentProps<'div'> & {
+  label: string
+  /** The chart its label opens. */
+  chart?: LimitChartRequest
+  pct: number
+  tone: { track: string; fill: string }
+  reserve?: number
+  pctClass?: string | false
+  end?: React.ReactNode
+  endClass?: string
+}) {
+  // The rest are the tooltip trigger's handlers and ref, which it passes to its child.
+  return (
+    <div className="flex min-w-0 cursor-default items-center gap-2 text-[0.8rem]" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} {...props}>
+      <LineLabel label={label} chart={chart} />
+      <span className={cn('w-8 shrink-0 font-medium tabular', pctClass)}>{pct}%</span>
+      <div className="relative min-w-8 flex-1">
+        <div className={cn('h-1 overflow-hidden rounded-[1px]', tone.track)}>
+          <div className={cn('h-full', tone.fill)} style={{ width: `${pct}%`, minWidth: pct > 0 ? 2 : 0 }} />
+        </div>
+        {!!reserve && <div aria-hidden className="absolute -inset-y-[3px] w-px bg-foreground/60" style={{ left: `${reserve}%` }} />}
+      </div>
+      <span className={cn('w-20 shrink-0 truncate text-right text-xs tabular md:w-22', endClass ?? 'text-muted-foreground')}>{end}</span>
+    </div>
   )
 }
 
@@ -174,7 +257,8 @@ function LimitMeter({
   reserve,
   held,
   detailed,
-  inline,
+  line,
+  chart,
 }: {
   window: LimitWindow
   now: number
@@ -188,8 +272,10 @@ function LimitMeter({
   /** The console holds the account back because of this limit. */
   held?: { label: string; until: number }
   detailed?: boolean
-  /** One line, for a table cell: percent, bar, then the reset or hold. */
-  inline?: boolean
+  /** One line: label, percent, bar, then the reset or hold. */
+  line?: boolean
+  /** On a line, the chart its label opens. */
+  chart?: LimitChartRequest
 }) {
   const pct = Math.round(w.left * 100)
   // Kept from an earlier reading an hour or more ago: muted, so it doesn't pass for a fresh one.
@@ -218,18 +304,18 @@ function LimitMeter({
   ) : w.resetsAt ? (
     fmtUntil(w.resetsAt - now)
   ) : undefined
-  const trigger = inline ? (
-    <div className="flex min-w-0 cursor-default items-center gap-2 text-[0.8rem]" role="meter" aria-label={`${w.label} limit left`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-      <span className="w-14 shrink-0 text-muted-foreground md:hidden">{w.label}</span>
-      <span className={cn('w-8 shrink-0 font-medium tabular', stale ? 'text-muted-foreground' : w.level === 'exhausted' && 'text-critical')}>{pct}%</span>
-      <div className="relative min-w-8 flex-1">
-        <div className={cn('h-1 overflow-hidden rounded-[1px]', tone.track)}>
-          <div className={cn('h-full', tone.fill)} style={{ width: `${pct}%`, minWidth: pct > 0 ? 2 : 0 }} />
-        </div>
-        {!!reserve && <div aria-hidden className="absolute -inset-y-[3px] w-px bg-foreground/60" style={{ left: `${reserve}%` }} />}
-      </div>
-      <span className={cn('w-[4.5rem] shrink-0 truncate text-xs tabular', held ? 'font-medium text-foreground' : 'text-muted-foreground')}>{short}</span>
-    </div>
+  const trigger = line ? (
+    <MeterLine
+      label={w.label}
+      pct={pct}
+      tone={tone}
+      reserve={reserve}
+      pctClass={stale ? 'text-muted-foreground' : w.level === 'exhausted' && 'text-critical'}
+      end={short}
+      endClass={held ? 'font-medium text-foreground' : undefined}
+      chart={chart}
+      aria-label={`${w.label} limit left`}
+    />
   ) : undefined
   return (
     <Tooltip>
@@ -279,7 +365,7 @@ function LimitMeter({
 }
 
 /** One of a provider's limits (weekly, or Claude's Fable) added up over its accounts, as one meter. */
-export function PoolMeter({ pool: p, reserve, now, inline }: { pool: PoolLimit; reserve?: number; now: number; inline?: boolean }) {
+export function PoolMeter({ pool: p, reserve, now, line }: { pool: PoolLimit; reserve?: number; now: number; line?: boolean }) {
   const share = p.left / p.accounts
   const pct = Math.round(share * 100)
   const tone = METER_TONE[share <= 0 ? 'exhausted' : share <= 0.2 ? 'warning' : 'ok']
@@ -290,20 +376,16 @@ export function PoolMeter({ pool: p, reserve, now, inline }: { pool: PoolLimit; 
   const gain = p.nextReset && Math.round((p.nextReset.gain / p.accounts) * 100)
   const reset = p.nextReset && `next reset in ${fmtUntil(p.nextReset.at - now)}${gain ? `, +${gain}%` : ''}`
 
-  const trigger = inline ? (
-    <div className="flex min-w-0 cursor-default items-center gap-2 text-[0.8rem]" role="meter" aria-label={`${providerLabel(p.provider)} ${limit} limit left, all accounts`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-      <span className="w-14 shrink-0 text-muted-foreground md:hidden">{p.label}</span>
-      <span className="w-8 shrink-0 font-medium tabular">{pct}%</span>
-      <div className="relative min-w-8 flex-1">
-        <div className={cn('h-1 overflow-hidden rounded-[1px]', tone.track)}>
-          <div className={cn('h-full', tone.fill)} style={{ width: `${pct}%`, minWidth: pct > 0 ? 2 : 0 }} />
-        </div>
-        {!!reserve && <div aria-hidden className="absolute -inset-y-[3px] w-px bg-foreground/60" style={{ left: `${reserve}%` }} />}
-      </div>
-      <span className="w-[4.5rem] shrink-0 truncate text-xs text-muted-foreground tabular">
-        {p.nextReset ? fmtUntil(p.nextReset.at - now) : ''}
-      </span>
-    </div>
+  const trigger = line ? (
+    <MeterLine
+      label={p.label}
+      pct={pct}
+      tone={tone}
+      reserve={reserve}
+      end={p.nextReset ? fmtUntil(p.nextReset.at - now) : undefined}
+      chart={{ gauge: gaugeKey(p.provider, p.label) }}
+      aria-label={`${providerLabel(p.provider)} ${limit} limit left, all accounts`}
+    />
   ) : undefined
   return (
     <Tooltip>

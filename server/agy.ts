@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { paths } from './env.ts'
+import { recordLimitReading } from './limit-history.ts'
 import { saveReading, type ListedCredential } from './limits.ts'
 import { credentialFile, management } from './management.ts'
 
@@ -216,6 +217,8 @@ export async function readAccount(f: ListedCredential, bin: string, now = Date.n
     const signals = agySignals(await runUsage(bin, home))
     const at = Date.now()
     saveReading(f.name, at, signals)
+    // Kept over time too, as CPA's readings are: the Overview's chart of limits going down.
+    recordLimitReading(f.name, 'antigravity', { observed_at: new Date(at).toISOString(), signals })
     accounts.set(f.name, { checkedAt: now, okAt: at, failures: 0 })
   } catch (err) {
     // An expired token is tried again at the usual interval, not backed off.

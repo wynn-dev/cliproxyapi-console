@@ -1,6 +1,7 @@
 import { applyFable } from './fable.ts'
 import { applyFallback } from './fallback.ts'
 import { recordCredentialLimits } from './limit-history.ts'
+import { FABLE_READ_AT } from './limit-windows.ts'
 import { management } from './management.ts'
 import { applyOrder } from './order.ts'
 import { applyRelease } from './release.ts'
@@ -40,12 +41,59 @@ const UPSERT = `
 const upsert = db.prepare(`${UPSERT} > limits.observed_at`)
 const amend = db.prepare(`${UPSERT} >= limits.observed_at`)
 
+const CLAUDE_KEY = /^anthropic-ratelimit-unified-/i
+const FABLE_KEY = /^anthropic-ratelimit-unified-7d_oi-/i
+const FABLE_USED = /^anthropic-ratelimit-unified-7d_oi-utilization$/i
+const isReadAt = (k: string) => k.toLowerCase() === FABLE_READ_AT.toLowerCase()
+const stored = db.prepare('SELECT observed_at, signals FROM limits WHERE name = ?')
+const lastFable = db.prepare(`
+  SELECT ts, used, resets_at AS resetsAt, status FROM limit_history
+  WHERE name = ? AND window_id = '7d_oi' AND used IS NOT NULL AND ts < ? ORDER BY ts DESC LIMIT 1`)
+
+/** The last Fable window known for an account before `before`, as reading signals with FABLE_READ_AT. */
+function knownFable(name: string, before: number): Record<string, string> | undefined {
+  const row = stored.get(name) as { observed_at: number; signals: string } | undefined
+  if (row) {
+    const s = JSON.parse(row.signals) as Record<string, string>
+    const fable = Object.entries(s).filter(([k]) => FABLE_KEY.test(k))
+    if (fable.some(([k]) => FABLE_USED.test(k))) {
+      const at = Number(Object.entries(s).find(([k]) => isReadAt(k))?.[1]) || row.observed_at
+      return at < before ? { ...Object.fromEntries(fable), [FABLE_READ_AT]: String(at) } : undefined
+    }
+  }
+  // None stored, as after the console updates to this: the window as limit history last wrote it.
+  const h = lastFable.get(name, before) as { ts: number; used: number; resetsAt: number | null; status: string } | undefined
+  if (!h) return undefined
+  const p = 'Anthropic-Ratelimit-Unified-7d_oi-'
+  // History keeps the level limitWindows gave the window; what the used share alone doesn't explain came from its status.
+  const status = h.status === 'exhausted' && h.used < 1 ? 'rejected' : h.status === 'warning' && h.used < 0.8 ? 'allowed_warning' : undefined
+  return {
+    [`${p}Utilization`]: String(h.used),
+    ...(h.resetsAt ? { [`${p}Reset`]: String(Math.round(h.resetsAt / 1000)) } : {}),
+    ...(status ? { [`${p}Status`]: status } : {}),
+    [FABLE_READ_AT]: String(h.ts),
+  }
+}
+
+/**
+ * A Claude reading without a Fable window (FABLE_READ_AT says why) keeps the last one known, so the
+ * Overview, the Fable total and the Fable reserve go on seeing the account's Fable limit.
+ */
+function withFable(name: string, observedAt: number, signals: Record<string, string>) {
+  const keys = Object.keys(signals)
+  if (!keys.some((k) => CLAUDE_KEY.test(k)) || keys.some((k) => FABLE_USED.test(k))) return signals
+  const fable = knownFable(name, observedAt)
+  if (!fable) return signals
+  return { ...Object.fromEntries(Object.entries(signals).filter(([k]) => !FABLE_KEY.test(k) && !isReadAt(k))), ...fable }
+}
+
 /**
  * Stores a reading unless a newer one is already stored. Also used by the idle-account limit checks.
- * With `amended` it replaces a reading of the same time too: the one it corrects.
+ * With `amended` it replaces a reading of the same time too: the one it corrects. A Claude reading
+ * without a Fable window keeps the last one known (withFable).
  */
 export function saveReading(name: string, observedAt: number, signals: Record<string, string>, amended = false) {
-  ;(amended ? amend : upsert).run(name, observedAt, JSON.stringify(signals))
+  ;(amended ? amend : upsert).run(name, observedAt, JSON.stringify(withFable(name, observedAt, signals)))
 }
 
 async function record() {

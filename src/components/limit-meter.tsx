@@ -17,7 +17,8 @@ function fmtUntil(ms: number) {
 
 /**
  * Limits every model shares. A reading can lack the others (a limit check has Fable only when the
- * provider's answer lists it), which then come from an older reading.
+ * provider's answer lists it), which then come from an older reading. The stored reading already
+ * keeps the last Fable window known (FABLE_READ_AT), with its own time.
  */
 const SHARED_WINDOWS = new Set(['5h', '7d', ':primary', ':secondary'])
 
@@ -62,7 +63,11 @@ export function AccountMeters({
   // A check stores its reading with its own time, so equal times mean the reading came from it.
   const checked = !!observedAt && observedAt === checkedAt
   const { fresh, kept } = accountWindows(c.provider, reading, older, now)
-  const all = [...fresh.map((w) => ({ w, at: observedAt, checked, kept: false })), ...kept.map((w) => ({ w, at: olderAt, checked: false, kept: true }))]
+  // A window read before the rest of its reading (a Fable limit kept from an earlier one) says when.
+  const all = [
+    ...fresh.map((w) => (w.observedAt ? { w, at: w.observedAt, checked: false, kept: true } : { w, at: observedAt, checked, kept: false })),
+    ...kept.map((w) => ({ w, at: w.observedAt ?? olderAt, checked: false, kept: true })),
+  ]
   const meters = all.filter((m) => !hidden?.has(gaugeKey(c.provider, m.w.label)))
   const windows = meters.map((m) => m.w)
   const hold = reserveHold(c, reserve)
@@ -110,10 +115,31 @@ export function AccountMeters({
   if (columns) {
     return columns.map((label) => {
       const m = meters.find((x) => x.w.label === label)
-      return m ? meter(m) : <span key={label} aria-hidden className="max-md:hidden" />
+      if (m) return meter(m)
+      // Every Claude account has a Fable limit: one never reported says so rather than leaving a gap.
+      if (c.provider === 'claude' && label === 'Fable') return <NotReported key={label} label={label} />
+      return <span key={label} aria-hidden className="max-md:hidden" />
     })
   }
   return <div className={cn('grid grid-cols-2 gap-x-6 gap-y-3', className)}>{meters.map(meter)}</div>
+}
+
+/** A limit the account has but has never reported, in its table cell. */
+function NotReported({ label }: { label: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div className="flex min-w-0 cursor-default items-center gap-2 text-[0.8rem] text-muted-foreground">
+          <span className="w-14 shrink-0 md:hidden">{label}</span>
+          <span>Not reported</span>
+        </div>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-xs">
+        No {label} limit reading yet. Anthropic reports it only with replies from {label} models, so it shows after this account
+        serves one.
+      </TooltipContent>
+    </Tooltip>
+  )
 }
 
 // The track is a lighter step of the fill's own color, so the state reads across the whole bar.
@@ -122,6 +148,9 @@ const METER_TONE = {
   warning: { track: 'bg-foreground/8', fill: 'bg-warning' },
   exhausted: { track: 'bg-critical/15', fill: 'bg-critical' },
 }
+const STALE_TONE = { track: 'bg-foreground/8', fill: 'bg-foreground/25' }
+/** How old a meter kept from an earlier reading gets before it is muted. */
+const STALE_MS = 3_600_000
 
 function LimitMeter({
   window: w,
@@ -150,7 +179,9 @@ function LimitMeter({
   inline?: boolean
 }) {
   const pct = Math.round(w.left * 100)
-  const tone = METER_TONE[w.level]
+  // Kept from an earlier reading an hour or more ago: muted, so it doesn't pass for a fresh one.
+  const stale = !!older && !!observedAt && now - observedAt >= STALE_MS
+  const tone = stale ? STALE_TONE : METER_TONE[w.level]
   const resets = w.resetsAt ? `resets in ${fmtUntil(w.resetsAt - now)}` : undefined
   // The same countdown as the account's status, so the two never disagree.
   const caption = held ? (
@@ -177,7 +208,7 @@ function LimitMeter({
   const trigger = inline ? (
     <div className="flex min-w-0 cursor-default items-center gap-2 text-[0.8rem]" role="meter" aria-label={`${w.label} limit left`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
       <span className="w-14 shrink-0 text-muted-foreground md:hidden">{w.label}</span>
-      <span className={cn('w-8 shrink-0 font-medium tabular', w.level === 'exhausted' && 'text-critical')}>{pct}%</span>
+      <span className={cn('w-8 shrink-0 font-medium tabular', stale ? 'text-muted-foreground' : w.level === 'exhausted' && 'text-critical')}>{pct}%</span>
       <div className="relative min-w-8 flex-1">
         <div className={cn('h-1 overflow-hidden rounded-[1px]', tone.track)}>
           <div className={cn('h-full', tone.fill)} style={{ width: `${pct}%`, minWidth: pct > 0 ? 2 : 0 }} />
@@ -215,7 +246,7 @@ function LimitMeter({
           )}
         </div>}
       </TooltipTrigger>
-      <TooltipContent>
+      <TooltipContent className="flex-col items-start gap-0.5">
         <div className="font-medium">
           {w.label}: {pct}% left
         </div>
@@ -226,6 +257,7 @@ function LimitMeter({
         {observedAt && (
           <div className="opacity-80">
             {checked ? 'Checked' : 'Reported'} {fmtAgo(observedAt)}
+            {older && `: the account's newer readings have no ${w.label} limit`}
           </div>
         )}
       </TooltipContent>
@@ -283,7 +315,7 @@ export function PoolMeter({ pool: p, reserve, now, inline }: { pool: PoolLimit; 
           <div className="text-[11px] text-muted-foreground first-letter:uppercase">{reset ?? ' '}</div>
         </div>}
       </TooltipTrigger>
-      <TooltipContent className="max-w-72">
+      <TooltipContent className="max-w-72 flex-col items-start gap-0.5">
         <div className="font-medium">
           {providerLabel(p.provider)} {limit}, all accounts: {pct}% left
         </div>

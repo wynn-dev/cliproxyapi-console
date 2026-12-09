@@ -105,7 +105,7 @@ const { applyFable, fableStatus } = await import('../server/fable.ts')
 const { updateState } = await import('../server/state.ts')
 const { supervisor } = await import('../server/supervisor.ts')
 const { db } = await import('../server/usage.ts')
-const { limitWindows, poolLimits } = await import('../src/lib/limits.ts')
+const { accountReadings, limitWindows, poolLimits } = await import('../src/lib/limits.ts')
 
 supervisor.state = 'running'
 supervisor.port = Number(new URL(cpaUrl).port)
@@ -677,5 +677,92 @@ describe('Fable reserve with readings from limit checks', () => {
     // The provider turning extra usage off does release it, as before.
     await applyFable(files, { [NAME]: { ...live, signals: { ...live.signals, [`${P}overage-status`]: 'rejected' } } }, now + H)
     assert.equal(fableStatus()[NAME], undefined)
+  })
+})
+
+describe('a reading without the Fable window', () => {
+  const NAME = 'claude-lu.json'
+  const files = [{ name: NAME, provider: 'claude' }]
+  const now = Date.now()
+  const weeklyReset = seconds(now + 2 * D)
+  const fableReset = seconds(now + 3 * D)
+  /** Headers of a reply from a Fable model, as CPA stores them: they include the Fable window. */
+  const fableReply = (fable: number) => ({
+    'Anthropic-Ratelimit-Unified-7d-Reset': weeklyReset,
+    'Anthropic-Ratelimit-Unified-7d-Utilization': '0.42',
+    'Anthropic-Ratelimit-Unified-7d_oi-Reset': fableReset,
+    'Anthropic-Ratelimit-Unified-7d_oi-Utilization': String(fable),
+    'Anthropic-Ratelimit-Unified-Status': 'allowed',
+  })
+  /** Headers of a reply from any other model (Opus here), as the console stored one for an account in use: no Fable window. */
+  const otherReply = {
+    'Anthropic-Ratelimit-Unified-7d-Reset': weeklyReset,
+    'Anthropic-Ratelimit-Unified-7d-Status': 'allowed',
+    'Anthropic-Ratelimit-Unified-7d-Utilization': '0.43',
+    'Anthropic-Ratelimit-Unified-Fallback-Percentage': '0.5',
+    'Anthropic-Ratelimit-Unified-Overage-Disabled-Reason': 'org_level_disabled',
+    'Anthropic-Ratelimit-Unified-Overage-Status': 'rejected',
+    'Anthropic-Ratelimit-Unified-Representative-Claim': 'seven_day',
+    'Anthropic-Ratelimit-Unified-Reset': weeklyReset,
+    'Anthropic-Ratelimit-Unified-Status': 'allowed',
+  }
+  const fable = () => limitWindows('claude', limitReadings()[NAME], now).find((w) => w.label === 'Fable')
+  beforeEach(() => {
+    db.exec('DELETE FROM limits; DELETE FROM limit_history; DELETE FROM fable_hold')
+    cpa.disk = { [NAME]: { type: 'claude' } }
+  })
+
+  test('keeps the Fable window of the last reply that had one, saying when it was read', () => {
+    saveReading(NAME, now - 3 * 60_000, fableReply(0.52))
+    saveReading(NAME, now - 2 * 60_000, otherReply)
+    assert.equal(fable()?.used, 0.52)
+    assert.equal(fable()?.resetsAt, Number(fableReset) * 1000)
+    assert.equal(fable()?.observedAt, now - 3 * 60_000)
+    // The rest is the newest reply's.
+    const weekly = limitWindows('claude', limitReadings()[NAME], now).find((w) => w.label === 'Weekly')
+    assert.deepEqual([weekly?.used, weekly?.observedAt], [0.43, undefined])
+
+    // Another reply without it keeps the time the Fable window was read.
+    saveReading(NAME, now - 60_000, otherReply)
+    assert.equal(fable()?.observedAt, now - 3 * 60_000)
+
+    // The Overview: CPA's live reading (the same reply) and the stored one give the account a Fable
+    // meter, and the Fable total counts it.
+    const live = { observed_at: iso(now - 60_000), signals: otherReply }
+    const { reading, older } = accountReadings(live, limitReadings()[NAME])
+    assert.equal(limitWindows('claude', reading, now).find((w) => w.label === 'Fable')?.used, 0.52)
+    const other = { observed_at: iso(now), signals: fableReply(0.2) }
+    const total = poolLimits([{ provider: 'claude', reading, older }, { provider: 'claude', reading: other }], now).find((p) => p.label === 'Fable')!
+    assert.deepEqual([total.accounts, +total.left.toFixed(2)], [2, 1.28])
+
+    // A new Fable reply replaces it, and is as fresh as the rest.
+    saveReading(NAME, now, fableReply(0.6))
+    assert.deepEqual([fable()?.used, fable()?.observedAt], [0.6, undefined])
+    assert.ok(!Object.keys(limitReadings()[NAME].signals).some((k) => /observed-at/i.test(k)))
+  })
+
+  test('the Fable reserve holds on the kept window', async () => {
+    updateState({ reserve: { fable: 10 } })
+    try {
+      saveReading(NAME, now - 2 * 60_000, fableReply(0.95))
+      saveReading(NAME, now - 60_000, otherReply)
+      await applyFable(files, limitReadings(), now)
+      assert.deepEqual(fableStatus()[NAME], { until: Number(fableReset) * 1000, billing: false })
+    } finally {
+      updateState({ reserve: { fable: 0 } })
+    }
+  })
+
+  test('with no Fable window stored, takes the last one limit history has', () => {
+    saveReading(NAME, now - 10 * 60_000, otherReply)
+    assert.equal(fable(), undefined)
+    // As the history kept it from a Fable reply in between: used up while below 100%, so rejected.
+    db.prepare('INSERT INTO limit_history (name, window_id, label, ts, used, resets_at, status) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+      NAME, '7d_oi', 'Fable', now - 5 * 60_000, 0.97, Number(fableReset) * 1000, 'exhausted')
+    saveReading(NAME, now - 60_000, otherReply)
+    assert.deepEqual(
+      [fable()?.used, fable()?.level, fable()?.resetsAt, fable()?.observedAt],
+      [0.97, 'exhausted', Number(fableReset) * 1000, now - 5 * 60_000],
+    )
   })
 })

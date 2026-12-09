@@ -1,0 +1,70 @@
+import { queryOptions, useQuery } from '@tanstack/react-query'
+import { consoleApi } from '@/lib/api'
+import { useAccountNames } from '@/lib/insights'
+import { limitSeries, type LimitSample, type LimitSeries } from '@/lib/limit-series'
+import { gaugeKey, hiddenByDefault } from '@/lib/limits'
+import { providerLabel } from '@/lib/providers'
+import { queries } from '@/lib/queries'
+
+const DAY = 86_400_000
+/** Far enough back for the start of a running weekly window. */
+const HISTORY_DAYS = 8
+
+/** Limit history from `from` on, with each limit's last reading before it (for a window that started earlier). */
+const historyQuery = (from: number) =>
+  queryOptions({
+    queryKey: ['console', 'limits', 'history', from],
+    queryFn: () => consoleApi<LimitSample[]>('/limits/history', { query: { from, to: Date.now() + 3_600_000, previous: 1 } }),
+    refetchInterval: 60_000,
+    placeholderData: (prev) => prev,
+  })
+
+const PROVIDER_ORDER = ['claude', 'codex', 'antigravity']
+const rank = (p: string) => (PROVIDER_ORDER.includes(p) ? PROVIDER_ORDER.indexOf(p) : 9)
+
+export interface Gauge {
+  key: string
+  provider: string
+  label: string
+  title: string
+  series: LimitSeries[]
+}
+
+/** History of every visible limit, by gauge (one provider's limit), in the Overview's order. */
+export function useLimitSeries(now: number) {
+  const credentials = useQuery(queries.credentials())
+  // On the hour, so the range moves along without a new query per render.
+  const from = Math.floor(now / 3_600_000) * 3_600_000 - HISTORY_DAYS * DAY
+  const history = useQuery(historyQuery(from))
+  const choice = useQuery(queries.gauges()).data
+  const reserve = useQuery(queries.reserve()).data
+  const name = useAccountNames()
+  const files = (credentials.data?.files ?? []).filter((c) => !c.disabled || c.provider === 'claude')
+  const providers = new Map(files.map((c) => [c.name, c.provider]))
+  const order = new Map(
+    [...files].sort((a, b) => rank(a.provider) - rank(b.provider) || (b.priority ?? 0) - (a.priority ?? 0) || a.name.localeCompare(b.name)).map((c, i) => [c.name, i]),
+  )
+  const all = history.data ? limitSeries(history.data, providers, now, from) : []
+  const hidden = (key: string) => choice?.hidden.includes(key) || (hiddenByDefault(key) && !choice?.shown.includes(key))
+  const gauges = new Map<string, Gauge>()
+  const labelRank = (l: string) => (l.endsWith('5h') ? 0 : l.endsWith('Weekly') ? 1 : 2) + (l.includes(' · ') ? 10 : 0)
+  for (const s of [...all].sort((a, b) => rank(a.provider) - rank(b.provider) || labelRank(a.label) - labelRank(b.label) || order.get(a.name)! - order.get(b.name)!)) {
+    const key = gaugeKey(s.provider, s.label)
+    if (hidden(key)) continue
+    const g = gauges.get(key) ?? { key, provider: s.provider, label: s.label, title: `${providerLabel(s.provider)} ${s.label.replace(/(^| · )5h$/, '$15-hour')}`, series: [] }
+    g.series.push(s)
+    gauges.set(key, g)
+  }
+  const reserveOf = (label: string) => {
+    const r = reserve?.limits
+    if (!r) return 0
+    return (label === '5h' ? r['5h'] : label === 'Weekly' ? r.weekly : label === 'Fable' ? r.fable : 0) / 100
+  }
+  return {
+    loading: !history.data || !credentials.data,
+    gauges: [...gauges.values()].filter((g) => g.series.some((s) => s.current)),
+    name,
+    accountIndex: (name: string) => order.get(name) ?? 0,
+    reserveOf,
+  }
+}

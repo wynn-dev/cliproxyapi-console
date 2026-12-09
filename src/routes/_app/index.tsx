@@ -14,6 +14,7 @@ import {
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AccountsCard } from '@/components/accounts-card'
+import { LimitTimeline } from '@/components/limit-history/timeline'
 import { PoolAvailability } from '@/components/pool-availability'
 import { PROCESS_LABEL } from '@/components/app-sidebar'
 import { CopyButton, PageHeader, StatCard, StatusDot } from '@/components/common'
@@ -77,6 +78,7 @@ function Overview() {
       <PoolAvailability running={running} />
       <div>
         <AccountsCard running={running} account={account} />
+        {running && <LimitTimeline />}
 
         <Card>
           <CardHeader>

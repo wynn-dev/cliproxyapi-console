@@ -86,6 +86,7 @@ mock.method(console, 'error', () => {})
 mock.method(console, 'log', () => {})
 const { agyError, agySignals, agyStatus, findAgy, readNext } = await import('../server/agy.ts')
 const { limitReadings } = await import('../server/limits.ts')
+const { limitHistory } = await import('../server/limit-history.ts')
 const { supervisor } = await import('../server/supervisor.ts')
 const { limitWindows, poolLimits } = await import('../src/lib/limits.ts')
 
@@ -170,6 +171,11 @@ describe('Reading Antigravity accounts through agy', { skip: process.platform !=
     const reading = limitReadings()[name]!
     assert.equal(Date.parse(reading.observed_at!), status.accounts[name]!.okAt)
     assert.equal(reading.signals['agy-gemini-weekly-left'], '0.4226633310317993')
+    // Kept over time as well, for the Overview's chart of limits going down.
+    const weekly = limitHistory(0, Date.now() + 60_000, name).find((s) => s.window === 'gemini-weekly')
+    assert.equal(weekly?.label, 'Weekly')
+    assert.equal(weekly?.ts, status.accounts[name]!.okAt)
+    assert.ok(Math.abs(weekly!.used! - (1 - 0.4226633310317993)) < 1e-9)
   })
 
   test("gives agy CPA's newest access token, and doesn't run it while that token has expired", async () => {

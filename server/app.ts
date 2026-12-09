@@ -7,12 +7,13 @@ import { Hono, type Context } from 'hono'
 import { proxy } from 'hono/proxy'
 import { accessLog } from './access-log.ts'
 import { agyStatus } from './agy.ts'
-import { authenticate, extractKey } from './auth.ts'
+import { authenticate, authenticateClient, extractKey } from './auth.ts'
 import { failInstall, installProgress, installRelease, installedVersion, latestRelease } from './binary.ts'
 import { configExists, readCpaConfig, writeInitialConfig } from './cpa-config.ts'
 import { PACKAGE, defaults, env, paths } from './env.ts'
 import { insights } from './insights.ts'
 import { limitHistory } from './limit-history.ts'
+import { clientKey, mcpHandler } from './mcp.ts'
 import { limitCheckStatus, setLimitChecks, useLimitReset } from './limit-checks.ts'
 import { limitReadings } from './limits.ts'
 import { hiddenByDefault } from './limit-windows.ts'
@@ -175,6 +176,19 @@ app.get('/console/share/:file', (c) => {
   if (!png) return c.json({ error: 'Not found' }, 404)
   return c.body(png, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable' })
 })
+
+// --- MCP: agents' own limits, for CPA's client keys -----------------------------------------
+
+// Read-only (mcp.ts). Authenticated with the client API key the caller's requests to CPA use.
+app.all('/console/mcp', async (c) => {
+  const key = clientKey(c.req.raw.headers)
+  const result = authenticateClient(clientIp(c), key)
+  if (!result.ok) return c.json({ error: result.error }, result.status)
+  return mcpHandler.fetch(c.req.raw, { authInfo: { token: key!, clientId: 'cpa-client-key', scopes: [] } })
+})
+
+// MCP clients look for OAuth here after a 401; the console has none, and the SPA must not answer for it.
+app.get('/.well-known/*', (c) => c.json({ error: 'Not found' }, 404))
 
 // --- Authenticated --------------------------------------------------------------------------
 

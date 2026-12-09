@@ -459,7 +459,11 @@ function useProxyModel(prefer: RegExp) {
 function Antigravity({ origin, clientKey, shell, setShell }: ToolProps) {
   const { list, model, fallback, picked, setModel } = useProxyModel(/^gemini-\d/)
   const [choice, setChoice] = useState<'settings' | 'profile'>('settings')
-  const settings = `'{"modelProvider":"gemini"}'`
+  // Windows PowerShell 5.1 drops the quotes inside a JSON argument, so PowerShell passes --settings a file instead.
+  const start =
+    shell === 'posix'
+      ? `agy --settings '{"modelProvider":"gemini"}' --model gemini-api://${model}`
+      : `Set-Content "$env:TEMP\\agy-proxy.json" '{"modelProvider":"gemini"}'\nagy --settings "$env:TEMP\\agy-proxy.json" --model gemini-api://${model}`
   const env =
     shell === 'posix'
       ? `export GEMINI_API_KEY=${clientKey}\nexport GOOGLE_GEMINI_BASE_URL=${origin}`
@@ -488,7 +492,7 @@ function Antigravity({ origin, clientKey, shell, setShell }: ToolProps) {
         }
       >
         <ModelPicker models={list} value={fallback || picked ? model : undefined} onChange={setModel} disabled={!list.length} className="h-8 w-64" />
-        <Snippet code={`${env}\nagy --settings ${settings} --model gemini-api://${model}`} label={<Choice value={shell} onChange={setShell} options={SHELLS} />} />
+        <Snippet code={`${env}\n${start}`} label={<Choice value={shell} onChange={setShell} options={SHELLS} />} />
       </Step>
       <Step
         n={2}

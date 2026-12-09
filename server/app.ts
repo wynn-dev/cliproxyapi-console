@@ -525,7 +525,7 @@ function upstreamHeaders(c: Context, authorization: string | undefined) {
 // The model list for the Connect page, with the first client key so the browser never needs one. Only
 // the list: the console never sends requests to the accounts itself, since providers can ban
 // subscriptions used outside their own clients.
-app.get('/console/api/v1/models', (c) => {
+app.get('/console/api/v1/models', async (c) => {
   const base = cpaBase()
   if (!base) return notRunning(c)
   const key = readCpaConfig()?.clientKeys[0]
@@ -533,7 +533,7 @@ app.get('/console/api/v1/models', (c) => {
 })
 
 // Management API: verified here first so wrong keys never trip CPA's localhost lockout.
-app.all('/v8/management/*', (c) => {
+app.all('/v8/management/*', async (c) => {
   const key = extractKey(c.req.raw.headers)
   const result = authenticate(clientIp(c), key)
   if (!result.ok) return c.json({ error: result.error }, result.status)

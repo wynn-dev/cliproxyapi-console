@@ -2,19 +2,45 @@ name: CI
 
 on:
   pull_request:
+  # On main only to save node_modules for PRs: a PR can read main's caches but not another PR's.
+  push:
+    branches: [main]
+    paths: [package.json, pnpm-lock.yaml, .github/workflows/ci.yml]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  # The merge train watches this job by name: keep it `check`.
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 24
-          cache: pnpm
-      # `prepare` builds the SPA and the server.
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
+          # It would need pnpm before it is installed; node_modules is cached below instead.
+          package-manager-cache: false
+      # node_modules itself, so a PR that leaves dependencies alone installs nothing (and needs no pnpm).
+      - id: deps
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('package.json', 'pnpm-lock.yaml') }}
+      - if: steps.deps.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v4
+      # --ignore-scripts: no check needs the build that `prepare` runs.
+      - if: steps.deps.outputs.cache-hit != 'true'
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - if: github.event_name == 'pull_request'
+        run: npm run typecheck
+      - if: github.event_name == 'pull_request'
+        run: npm run lint
+      - if: github.event_name == 'pull_request'
+        run: npm test
+      # The SPA bundle: what tsc and oxlint can't see (CSS imports, assets). The server's emit is
+      # checked by typecheck's `tsc -p tsconfig.server.json`.
+      - if: github.event_name == 'pull_request'
+        run: npx vite build

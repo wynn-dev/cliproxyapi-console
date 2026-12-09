@@ -90,32 +90,97 @@ describe('limitSeries', () => {
   })
 })
 
+/** What the legend says of a running window, in one word. */
+const verdict = (s: ReturnType<typeof one>) => {
+  const p = s.projection!
+  return s.left <= 0 ? 'out' : p.tooEarly ? 'early' : p.runsOutAt ? 'runs out' : p.perHour > 0 ? 'lasts' : 'idle'
+}
+
 describe('projection', () => {
-  test('runs out before the reset at the last day’s pace', () => {
-    // 30% used over the last day: 1.25% an hour, so 40% left lasts 32h, before the reset in 48h.
-    const s = one(weekly([[-24, 0.3], [-1, 0.6]]))
-    assert.equal(s.projection!.runsOutAt, now + 32 * H)
-    assert.deepEqual(projectionEnd(s), { t: now + 32 * H, left: 0 })
-    assert.equal(projectedAt(s, now, now + 16 * H), 0.2)
+  test('runs out before the reset at the pace so far this window', () => {
+    // 75% used in the 120h since the window started: 0.625% an hour, so 25% left lasts 40h, before the reset in 48h.
+    const s = one(weekly([[-100, 0.3], [-1, 0.75]]))
+    assert.ok(Math.abs(s.projection!.perHour - 0.75 / 120) < 1e-12)
+    assert.ok(Math.abs(s.projection!.runsOutAt! - (now + 40 * H)) < 1000)
+    assert.equal(verdict(s), 'runs out')
+    assert.equal(projectionEnd(s)!.left, 0)
+    assert.ok(Math.abs(projectedAt(s, now, now + 20 * H)! - 0.125) < 1e-6)
   })
 
   test('lasts to the reset with some left at a slow pace', () => {
-    // 2.4% over the last day: 0.1% an hour, so 4.8% more by the reset.
-    const s = one(weekly([[-24, 0.5], [-1, 0.524]]))
+    // 30% in 120h: 0.25% an hour, so 12% more by the reset.
+    const s = one(weekly([[-24, 0.1], [-1, 0.3]]))
     assert.equal(s.projection!.runsOutAt, undefined)
-    assert.ok(Math.abs(s.projection!.leftAtReset! - (0.476 - 0.048)) < 1e-9)
+    assert.ok(Math.abs(s.projection!.leftAtReset! - (0.7 - 0.12)) < 1e-9)
     assert.equal(projectionEnd(s)!.t, reset)
   })
 
-  test('an idle limit keeps what it has to the reset', () => {
+  test('a pause in use slows the pace instead of reading as idle', () => {
+    // 40% used early on, nothing since: still 40% in 120h.
     const s = one(weekly([[-60, 0.4]]))
+    assert.equal(verdict(s), 'lasts')
+    assert.ok(Math.abs(s.projection!.leftAtReset! - (0.6 - (0.4 / 120) * 48)) < 1e-9)
+  })
+
+  test('a limit unused this window keeps what it has to the reset', () => {
+    const s = one(weekly([[-60, 0]]))
     assert.equal(s.projection!.perHour, 0)
-    assert.equal(s.projection!.leftAtReset, 0.6)
+    assert.equal(s.projection!.leftAtReset, 1)
+    assert.equal(verdict(s), 'idle')
+  })
+
+  test('counts what was used before a reset granted mid-window', () => {
+    // 90% used, a reset granted back to 5% used, then 5% more: 95% in 120h.
+    const s = one(weekly([[-100, 0.9], [-99, 0.05], [-98, 0.07], [-97, 0.1]]))
+    assert.ok(Math.abs(s.projection!.perHour - 0.95 / 120) < 1e-12)
   })
 
   test('an exhausted limit has no projection line', () => {
     const s = one(weekly([[-2, 0.9], [-1, 1]]))
     assert.equal(s.left, 0)
     assert.equal(projectionEnd(s), undefined)
+  })
+
+  test('minutes into a weekly window, a little use is too early to forecast, not a run-out', () => {
+    // 2% used ten minutes after the reset: 12% an hour if projected, which ran out "6d early" every week.
+    const s = one(weekly([[-5 / 60, 0.02]], { resetsAt: now + 7 * DAY - 10 * 60_000 }))
+    assert.equal(s.projection!.runsOutAt, undefined)
+    assert.equal(verdict(s), 'early')
+    assert.equal(projectionEnd(s), undefined)
+    assert.equal(projectedAt(s, now, now + H), undefined)
+  })
+
+  test('a day into the window, the same light use lasts', () => {
+    const s = one(weekly([[-2, 0.02], [-1, 0.03]], { resetsAt: now + 6 * DAY }))
+    assert.equal(verdict(s), 'lasts')
+  })
+
+  test('a quarter of the limit used in the first hours warns without waiting a day', () => {
+    // 30% in 3h: 10% an hour, out in 7h.
+    const s = one(weekly([[-2, 0.1], [-1, 0.3]], { resetsAt: now + 7 * DAY - 3 * H }))
+    assert.equal(verdict(s), 'runs out')
+  })
+
+  test('a 5-hour window waits a seventh of it, not a day', () => {
+    const fiveHour = (minutesIn: number, used: number) =>
+      one(weekly([[-1 / 60, used]], { window: '5h', label: '5h', resetsAt: now + 5 * H - minutesIn * 60_000 }))
+    assert.equal(verdict(fiveHour(10, 0.05)), 'early')
+    assert.equal(verdict(fiveHour(60, 0.05)), 'lasts')
+  })
+
+  test('a bursty account keeps one verdict through the day after a burst', () => {
+    // A weekly window: 10% used on its first day, then idle until a 30% burst over two hours on day five.
+    const start = now - 4 * DAY
+    const burst = start + 4 * DAY
+    const at = (t: number, used: number): LimitSample => ({ name: 'a.json', window: '7d', label: 'Weekly', ts: t, used, resetsAt: start + 7 * DAY, status: 'ok' })
+    const samples = [at(start + 20 * H, 0.05), at(start + 24 * H, 0.1), at(burst, 0.1), at(burst + H / 2, 0.2), at(burst + H, 0.3), at(burst + 2 * H, 0.4)]
+    const seen = new Set<string>()
+    for (let h = 3; h <= 30; h++) {
+      const t = burst + h * H
+      const all = limitSeries(samples.filter((r) => r.ts <= t), providers, t, t - 8 * DAY)
+      seen.add(verdict(all[0]))
+    }
+    // 40% in four days lasts the week; the last day's pace alone said "runs out", then "lasts", then "idle".
+    assert.deepEqual([...seen], ['lasts'])
   })
 })

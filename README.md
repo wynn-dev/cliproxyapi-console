@@ -78,12 +78,10 @@ Antigravity accounts show their quota when the official Antigravity CLI (`agy`) 
 so every 5 minutes the console runs `agy usage --json` for each account, the CLI's own command, and shows its 5-hour and
 weekly limits for Gemini models, and for the other model groups it reports. The console still sends nothing to Google
 itself. agy reports the account it is signed in to, so each account gets an agy home of its own in the console's data
-folder (`agy/`) with a copy of its sign-in, and runs without the system keychain so it never falls back to your own agy
-login. Linux only: on macOS and Windows agy keeps its sign-in in the keychain.
-
-agy may refresh the token in its copy. Should Google ever rotate the refresh token when it does, CLIProxyAPI's own copy
-stops working and the account needs a new sign-in. The copy is only replaced when CLIProxyAPI's sign-in changes, so
-agy refreshes no more often than it would for its own login.
+folder (`agy/`) holding the account's current access token, and runs without the system keychain so it never falls
+back to your own agy login. agy is never given the refresh token, so it can't refresh or rotate CLIProxyAPI's sign-in;
+while the access token has expired, the console waits for CLIProxyAPI to refresh it. Linux only: on macOS and Windows
+agy keeps its sign-in in the keychain.
 
 There is no reserve for these accounts and their limits aren't added up. When a model runs out, CLIProxyAPI cools it
 down on that account and moves on, as long as cooldowns are on (**Settings → Routing → Disable cooldowns** off, the

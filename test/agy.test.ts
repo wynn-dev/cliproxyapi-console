@@ -147,7 +147,7 @@ describe('Reading Antigravity accounts through agy', { skip: process.platform !=
     cpa.auths = { [name]: { type: 'antigravity', email: 'a@example.com', access_token: 'access-1', refresh_token: 'refresh-1', expired: '2026-12-09T16:00:00Z', expires_in: 3599 } }
   })
 
-  test("runs agy with a home of the account's own, holding a copy of its sign-in and none of the console's environment", async () => {
+  test("runs agy with a home of the account's own, holding its access token only and none of the console's environment", async () => {
     await readNext(NOW)
     const run = Object.fromEntries(fs.readFileSync(runs, 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
     assert.equal(run.args, 'usage --json')
@@ -156,7 +156,8 @@ describe('Reading Antigravity accounts through agy', { skip: process.platform !=
     assert.match(run.DBUS!, /^unix:path=.*no-bus$/)
     assert.equal(run.SECRET, '')
     assert.deepEqual(JSON.parse(run.token!), {
-      token: { access_token: 'access-1', token_type: 'Bearer', refresh_token: 'refresh-1', expiry: '2026-12-09T16:00:00Z', expires_in: 3599 },
+      // No refresh token: agy can't refresh or rotate CPA's sign-in.
+      token: { access_token: 'access-1', token_type: 'Bearer', expiry: '2026-12-09T16:00:00.000Z' },
       auth_method: 'consumer',
       id_token_email: 'a@example.com',
     })
@@ -171,19 +172,21 @@ describe('Reading Antigravity accounts through agy', { skip: process.platform !=
     assert.equal(reading.signals['agy-gemini-weekly-left'], '0.4226633310317993')
   })
 
-  test('keeps a token agy refreshed in its copy while CPA still has the same sign-in, and copies a new one', async () => {
+  test("gives agy CPA's newest access token, and doesn't run it while that token has expired", async () => {
     const tokenFile = path.join(fs.readFileSync(runs, 'utf8').match(/^HOME=(.*)$/m)![1]!, '.gemini', 'antigravity-cli', 'antigravity-oauth-token')
-    fs.writeFileSync(tokenFile, JSON.stringify({ token: { access_token: 'refreshed-by-agy' } }))
-    await readNext(NOW + 5 * 60_000)
-    assert.match(fs.readFileSync(tokenFile, 'utf8'), /refreshed-by-agy/)
-
     cpa.auths[name]!.access_token = 'access-2'
-    await readNext(NOW + 10 * 60_000)
+    await readNext(NOW + 5 * 60_000)
     assert.match(fs.readFileSync(tokenFile, 'utf8'), /access-2/)
+    assert.doesNotMatch(fs.readFileSync(tokenFile, 'utf8'), /refresh/)
+
+    fs.rmSync(runs)
+    cpa.auths[name]!.expired = new Date(NOW + 10 * 60_000 + 30_000).toISOString()
+    await readNext(NOW + 10 * 60_000)
+    assert.equal(fs.existsSync(runs), false)
+    assert.equal(agyStatus().accounts[name]?.error, "waiting for CLIProxyAPI to refresh this account's sign-in")
   })
 
   test('reads each account every 5 minutes, not more often', async () => {
-    fs.rmSync(runs)
     await readNext(NOW + 10 * 60_000 + 60_000)
     assert.equal(fs.existsSync(runs), false)
     await readNext(NOW + 15 * 60_000)
@@ -198,6 +201,18 @@ describe('Reading Antigravity accounts through agy', { skip: process.platform !=
     assert.equal(a.error, 'Please sign in to view account usage.')
     assert.ok(a.okAt)
     assert.deepEqual(limitReadings()[name], before)
+  })
+
+  test("deletes the agy homes of accounts CPA no longer lists", async () => {
+    const stale = path.join(data, 'agy', '0123456789abcdef')
+    fs.mkdirSync(stale, { recursive: true })
+    const own = fs.readdirSync(path.join(data, 'agy')).filter((d) => d !== '0123456789abcdef')
+    await readNext(NOW + 2 * 3_600_000)
+    assert.equal(fs.existsSync(stale), false)
+    assert.deepEqual(fs.readdirSync(path.join(data, 'agy')), own)
+    cpa.files = []
+    await readNext(NOW + 2 * 3_600_000)
+    assert.deepEqual(fs.readdirSync(path.join(data, 'agy')), [])
   })
 
   test('says agy is missing when it is not installed', async () => {

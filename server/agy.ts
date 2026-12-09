@@ -12,10 +12,9 @@ import { credentialFile, management } from './management.ts'
  * console never asks Google for them itself: agy sends exactly the request it always sends.
  *
  * agy reports the account it is signed in to, so each CPA Antigravity account gets an agy home of
- * its own (under the console's data folder) holding a copy of that account's sign-in. agy may
- * refresh the copy's token; if Google ever rotated the refresh token then, CPA's copy would stop
- * working and the account would need a new sign-in. The copy is only rewritten when CPA's sign-in
- * changes, so agy refreshes no more often than it would for its own login.
+ * its own (under the console's data folder) holding that account's current access token, and never
+ * its refresh token: agy has nothing to refresh with, so it can't refresh or rotate CPA's sign-in.
+ * CPA keeps the access token fresh itself; while it has expired, agy isn't run.
  *
  * Linux only: elsewhere agy keeps its sign-in in the system keychain, shared by every home. On
  * Linux the keychain is reached over D-Bus, which each run is pointed away from, so agy reads the
@@ -105,36 +104,47 @@ export function findAgy() {
 
 const hash = (s: string) => crypto.createHash('sha256').update(s).digest('hex')
 
-/** The account's own agy home, holding a copy of its CPA sign-in in agy's format. */
-function prepareHome(name: string, auth: Record<string, unknown>) {
+const AGY_HOMES = () => path.join(paths.data, 'agy')
+const homeOf = (name: string) => path.join(AGY_HOMES(), hash(name).slice(0, 16))
+
+/** CPA's access token has expired: agy isn't run until CPA refreshes it, which isn't a failure. */
+class TokenExpired extends Error {}
+
+/** How long CPA's access token must still be good for agy to be given it. */
+const TOKEN_MARGIN_MS = 60_000
+
+/**
+ * The account's own agy home, holding its CPA access token in agy's format, without the refresh
+ * token, so agy can never refresh or rotate CPA's sign-in.
+ */
+function prepareHome(name: string, auth: Record<string, unknown>, now: number) {
   const access = auth.access_token
-  const refresh = auth.refresh_token
-  if (typeof access !== 'string' || typeof refresh !== 'string' || !refresh) throw new Error('its sign-in has no token to give agy')
-  const home = path.join(paths.data, 'agy', hash(name).slice(0, 16))
+  if (typeof access !== 'string' || !access) throw new Error('its sign-in has no access token to give agy')
+  const expiry = typeof auth.expired === 'string' ? Date.parse(auth.expired) : NaN
+  if (!(expiry - now > TOKEN_MARGIN_MS)) throw new TokenExpired("waiting for CLIProxyAPI to refresh this account's sign-in")
+  const home = homeOf(name)
   const dir = path.join(home, '.gemini', 'antigravity-cli')
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
   fs.chmodSync(home, 0o700)
-  const tokenFile = path.join(dir, 'antigravity-oauth-token')
-  const sourceFile = path.join(home, 'source')
-  const source = hash(`${access}\n${refresh}`)
-  let copied = ''
-  try {
-    copied = fs.readFileSync(sourceFile, 'utf8')
-  } catch {
-    // Not copied yet.
+  const token = {
+    token: { access_token: access, token_type: 'Bearer', expiry: new Date(expiry).toISOString() },
+    auth_method: 'consumer',
+    id_token_email: typeof auth.email === 'string' ? auth.email : '',
   }
-  // Left alone while CPA's sign-in is the same, so a token agy refreshed in its copy is kept.
-  if (copied !== source || !fs.existsSync(tokenFile)) {
-    const expiry = typeof auth.expired === 'string' && Date.parse(auth.expired) ? auth.expired : new Date(0).toISOString()
-    const token = {
-      token: { access_token: access, token_type: 'Bearer', refresh_token: refresh, expiry, expires_in: Number(auth.expires_in) || 3599 },
-      auth_method: 'consumer',
-      id_token_email: typeof auth.email === 'string' ? auth.email : '',
-    }
-    fs.writeFileSync(tokenFile, JSON.stringify(token), { mode: 0o600 })
-    fs.writeFileSync(sourceFile, source, { mode: 0o600 })
-  }
+  fs.writeFileSync(path.join(dir, 'antigravity-oauth-token'), JSON.stringify(token), { mode: 0o600 })
   return home
+}
+
+/** Deletes the agy homes of accounts CPA no longer lists, with the access tokens they hold. */
+function removeHomes(listed: ListedCredential[]) {
+  const keep = new Set(listed.map((f) => path.basename(homeOf(f.name))))
+  let dirs: string[] = []
+  try {
+    dirs = fs.readdirSync(AGY_HOMES())
+  } catch {
+    return
+  }
+  for (const d of dirs) if (/^[0-9a-f]{16}$/.test(d) && !keep.has(d)) fs.rmSync(path.join(AGY_HOMES(), d), { recursive: true, force: true })
 }
 
 /** Runs `agy usage --json` with `home` as its home, nothing else of this machine's environment but PATH and the locale. */
@@ -202,13 +212,15 @@ export function agyStatus() {
 export async function readAccount(f: ListedCredential, bin: string, now = Date.now()) {
   const prev = accounts.get(f.name)
   try {
-    const home = prepareHome(f.name, await credentialFile(f.name))
+    const home = prepareHome(f.name, await credentialFile(f.name), now)
     const signals = agySignals(await runUsage(bin, home))
     const at = Date.now()
     saveReading(f.name, at, signals)
     accounts.set(f.name, { checkedAt: now, okAt: at, failures: 0 })
   } catch (err) {
-    accounts.set(f.name, { checkedAt: now, okAt: prev?.okAt, error: (err as Error).message, failures: (prev?.failures ?? 0) + 1 })
+    // An expired token is tried again at the usual interval, not backed off.
+    const failures = err instanceof TokenExpired ? 0 : (prev?.failures ?? 0) + 1
+    accounts.set(f.name, { checkedAt: now, okAt: prev?.okAt, error: (err as Error).message, failures })
   }
 }
 
@@ -218,7 +230,9 @@ export async function readNext(now = Date.now()) {
   const res = await management('/credentials')
   if (!res?.ok) return
   const { files } = (await res.json()) as { files?: ListedCredential[] }
-  const listed = (files ?? []).filter((f) => f.provider === 'antigravity' && !f.disabled)
+  const all = (files ?? []).filter((f) => f.provider === 'antigravity')
+  removeHomes(all)
+  const listed = all.filter((f) => !f.disabled)
   for (const name of accounts.keys()) if (!listed.some((f) => f.name === name)) accounts.delete(name)
   if (!listed.length) return
   const bin = findAgy()
@@ -226,7 +240,7 @@ export async function readNext(now = Date.now()) {
   if (!bin) return
   const due = listed
     .map((f) => ({ f, a: accounts.get(f.name) }))
-    .filter(({ a }) => !a || now - a.checkedAt >= (a.error ? backoff(a.failures - 1) : INTERVAL_MS))
+    .filter(({ a }) => !a || now - a.checkedAt >= (a.failures ? backoff(a.failures - 1) : INTERVAL_MS))
     .sort((x, y) => (x.a?.checkedAt ?? 0) - (y.a?.checkedAt ?? 0))[0]
   if (due) await readAccount(due.f, bin, now)
 }

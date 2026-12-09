@@ -32,10 +32,11 @@ export function accountWindows(provider: string, reading: LimitReading | undefin
 }
 
 /** Why an Antigravity account shows no limits: its quota is read through agy (server/agy.ts). */
-function antigravityNote(agy: AgyStatus | undefined, name: string) {
+function antigravityNote(agy: AgyStatus | undefined, c: Credential) {
+  if (c.disabled) return "No limits: agy doesn't read this account's quota while it's turned off."
   if (agy?.state === 'unsupported') return 'No limits: Antigravity quotas are read through the Antigravity CLI (agy), which the console only runs on Linux.'
   if (agy?.state === 'missing') return "No limits: install the Antigravity CLI (agy) on the console's machine to see this account's quota."
-  const error = agy?.accounts[name]?.error
+  const error = agy?.accounts[c.name]?.error
   return error ? `No limits: agy couldn't read this account's quota: ${error}` : 'Reading the quota through the Antigravity CLI (agy)…'
 }
 
@@ -98,7 +99,7 @@ export function AccountMeters({
     return (
       <p className={cn('text-xs text-muted-foreground', columns && 'col-span-full self-center', className)}>
         {c.provider === 'antigravity'
-          ? antigravityNote(agy, c.name)
+          ? antigravityNote(agy, c)
           : ['claude', 'codex'].includes(c.provider)
             ? "No reading yet. Limits appear after this account's next request."
             : 'This provider does not report usage limits.'}

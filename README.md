@@ -27,6 +27,8 @@ CPA, runs it as a supervised process and gives you a polished UI to manage it. Y
 - **API key fallback**: mark a Claude or Codex API key group as a fallback and it only takes traffic while none of that
   provider's accounts can (all held back, cooling down or signed out). It leaves rotation a minute after an account is
   back, so conversations move back to the account instead of staying on the billed key.
+- **Limits for agents over MCP**: coding agents connected through CPA can ask how much limit their own account has left,
+  and their provider's pool, through a read-only MCP server on the console (see [Agents: limits over MCP](#agents-limits-over-mcp)).
 - **Settings**: documented forms for routing, retries, networking and logging, plus a YAML editor with diff review.
 - **Logs**: live log tail, CPA process output, and request and error logs.
 
@@ -92,6 +94,48 @@ API key fallback cover Claude and Codex only.
 Their traffic shows in Usage like any other account's. Claude models served through Antigravity get their API price;
 Gemini models have none in the console yet. Clients reach Gemini models at the usual addresses; Connect → Other
 clients has a Gemini-format request too.
+
+### Agents: limits over MCP
+
+The console serves a read-only MCP server at `http://<console-host>:8320/console/mcp` (Streamable HTTP). An agent can
+call `my_limits` to see how much is left on the account serving its requests (each limit's % left, reset time, how old
+the reading is and the reserve), plus its provider's pool, or `pool_limits` for every account. It changes nothing, and
+serves only the readings the console already has: no request goes to a provider for it.
+
+It takes the client key your harness already sends to CPA, and finds the account from that key's requests of the last
+6 hours: the account that answered the newest one is the current one. When none did, or other sessions share the key,
+it says so, and returns the pool. Connect with the same key the harness uses for CPA, so the answer is about its own
+traffic. Replace `<console-host>` and `<client key>` (the Overview shows the keys).
+
+Claude Code:
+
+```sh
+claude mcp add --transport http cpa-limits http://<console-host>:8320/console/mcp --header "Authorization: Bearer <client key>"
+```
+
+Codex, in `~/.codex/config.toml`, with the key in the `CPA_CLIENT_KEY` environment variable:
+
+```toml
+[mcp_servers.cpa-limits]
+url = "http://<console-host>:8320/console/mcp"
+bearer_token_env_var = "CPA_CLIENT_KEY"
+```
+
+Antigravity, in `mcp_config.json` (**MCP Servers → Manage MCP Servers → View raw config**):
+
+```json
+{
+  "mcpServers": {
+    "cpa-limits": {
+      "serverUrl": "http://<console-host>:8320/console/mcp",
+      "headers": { "Authorization": "Bearer <client key>" }
+    }
+  }
+}
+```
+
+Other MCP clients connect the same way: the URL, with the key as a Bearer token or an `X-Api-Key` header. Anyone with a
+client key can read every account's name and limits this way; wrong keys count towards the console's lockout.
 
 ### Keep it running
 

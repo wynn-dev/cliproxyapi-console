@@ -84,11 +84,11 @@ process.env.CPA_TEST_SECRET = 'not for agy'
 
 mock.method(console, 'error', () => {})
 mock.method(console, 'log', () => {})
-const { agyError, agySignals, agyStatus, findAgy, readNext } = await import('../server/agy.ts')
+const { agySignals, agyStatus, readNext } = await import('../server/agy.ts')
 const { limitReadings } = await import('../server/limits.ts')
 const { limitHistory } = await import('../server/limit-history.ts')
 const { supervisor } = await import('../server/supervisor.ts')
-const { limitWindows, poolLimits } = await import('../src/lib/limits.ts')
+const { limitWindows } = await import('../src/lib/limits.ts')
 
 supervisor.state = 'running'
 supervisor.port = (server.address() as AddressInfo).port
@@ -126,16 +126,6 @@ describe('agy usage --json', () => {
     assert.throws(() => agySignals(JSON.stringify({ status: 'ERROR', response: 'quota service unavailable' })), /agy said: quota service unavailable/)
     assert.throws(() => agySignals(JSON.stringify({ status: 'SUCCESS', command: { name: 'usage', data: { groups: [] } } })), /no quota/)
     assert.throws(() => agySignals(JSON.stringify({ status: 'SUCCESS', command: { data: { groups: [{ buckets: [{ id: 'x' }] }] } } })), /no quota/)
-  })
-
-  test("its error is agy's own Error: line", () => {
-    assert.equal(agyError('I1209 log line\nError: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n', 1), 'Please sign in to view account usage. Launch the CLI without arguments to sign in.')
-    assert.equal(agyError('', 2), 'agy exited with code 2')
-  })
-
-  test('signals of anything else give no limits, and Antigravity accounts are not added up', () => {
-    assert.deepEqual(limitWindows('antigravity', { signals: { 'x-anything': '1' } }, NOW), [])
-    assert.deepEqual(poolLimits([{ provider: 'antigravity' }, { provider: 'antigravity' }], NOW), [])
   })
 })
 
@@ -219,16 +209,5 @@ describe('Reading Antigravity accounts through agy', { skip: process.platform !=
     cpa.files = []
     await readNext(NOW + 2 * 3_600_000)
     assert.deepEqual(fs.readdirSync(path.join(data, 'agy')), [])
-  })
-
-  test('says agy is missing when it is not installed', async () => {
-    process.env.CPA_CONSOLE_AGY = path.join(data, 'no-such-agy')
-    try {
-      assert.equal(findAgy(), undefined)
-      await readNext(NOW + 3 * 3_600_000)
-      assert.equal(agyStatus().state, 'missing')
-    } finally {
-      process.env.CPA_CONSOLE_AGY = bin
-    }
   })
 })

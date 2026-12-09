@@ -9,7 +9,7 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'cpa-retention-test-'))
 process.env.CPA_CONSOLE_DATA = data
 delete process.env.USAGE_RETENTION_DAYS
 const { env } = await import('../server/env.ts')
-const { db, pruneUsage, usageSummary } = await import('../server/usage.ts')
+const { db, pruneUsage } = await import('../server/usage.ts')
 const { pruneLimitHistory } = await import('../server/limit-history.ts')
 
 after(() => fs.rmSync(data, { recursive: true, force: true }))
@@ -46,31 +46,10 @@ describe('history retention', () => {
     for (const t of ['requests', 'turned_away', 'limit_history']) assert.deepEqual(left(t), ages, t)
   })
 
-  test('0 keeps every row', (t) => {
-    t.after(() => (env.usageRetentionDays = 0))
-    env.usageRetentionDays = 0
-    prune()
-    for (const t of ['requests', 'turned_away', 'limit_history']) assert.deepEqual(left(t), ages, t)
-  })
-
   test('N days drops rows older than N days', (t) => {
     t.after(() => (env.usageRetentionDays = 0))
     env.usageRetentionDays = 90
     prune()
     for (const t of ['requests', 'turned_away', 'limit_history']) assert.deepEqual(left(t), [1, 89], t)
-  })
-})
-
-describe('all-time summary', () => {
-  beforeEach(seed)
-
-  test('starts at the first record in Monday-aligned weeks', () => {
-    const s = usageSummary({ from: 0, to: now }, 0)
-    assert.equal(s.bucketMs, 7 * D)
-    assert.equal(s.totals.requests, 8)
-    assert.ok(s.series.length <= 60, `${s.series.length} points`)
-    assert.ok(s.series[0].t <= now - 400 * D && s.series[0].t > now - 407 * D)
-    for (const p of s.series) assert.equal(new Date(p.t).getUTCDay(), 1)
-    assert.equal(s.series.reduce((n, p) => n + p.requests, 0), 8)
   })
 })

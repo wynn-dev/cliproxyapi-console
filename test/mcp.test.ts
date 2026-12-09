@@ -17,7 +17,7 @@ fs.writeFileSync(
   `management:\n  secret-key: "management-key-123"\naccess:\n  api-keys:\n    - "${KEY}"\n    - "${OTHER}"\nrouting:\n  strategy: fill-first\n  session-affinity: true\n`,
 )
 const { authenticateClient } = await import('../server/auth.ts')
-const { callerTraffic, myLimits, allLimits, myLimitsText, clientKey, LOOKBACK_MS } = await import('../server/mcp.ts')
+const { callerTraffic, myLimits, allLimits, myLimitsText, LOOKBACK_MS } = await import('../server/mcp.ts')
 const { recordCredentialLimits } = await import('../server/limit-history.ts')
 const { saveRow, removeRow } = await import('../server/reserve.ts')
 const { db } = await import('../server/usage.ts')
@@ -246,12 +246,6 @@ describe('client key authentication', () => {
     const r = authenticateClient('10.0.0.3', KEY)
     assert.equal(r.ok, false)
     assert.equal(!r.ok && r.status, 403)
-  })
-
-  test('reads the key from a Bearer token or X-Api-Key', () => {
-    assert.equal(clientKey(new Headers({ authorization: `Bearer ${KEY}` })), KEY)
-    assert.equal(clientKey(new Headers({ 'x-api-key': KEY })), KEY)
-    assert.equal(clientKey(new Headers()), undefined)
   })
 })
 

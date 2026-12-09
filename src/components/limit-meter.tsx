@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Countdown } from '@/components/credentials/status'
 import { holdLabel, reserveHold } from '@/components/credentials/lib'
+import { showLimitChart, type LimitChartRequest } from '@/components/limit-history/link'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { fmtAgo, fmtWhen } from '@/lib/format'
 import { RESERVE_WINDOWS, gaugeKey, limitWindows, type LimitReading, type LimitWindow, type PoolLimit } from '@/lib/limits'
@@ -130,6 +131,7 @@ export function AccountMeters({
         held={held && heldOn(w) ? held : isFable ? fableHeld : undefined}
         detailed={detailed}
         line={lines}
+        chart={lines ? { gauge: gaugeKey(c.provider, w.label), account: c.name } : undefined}
       />
     )
   }
@@ -167,12 +169,31 @@ function NotReported({ label }: { label: string }) {
 /** How a limit is named at the start of its line: the 5-hour limit spelled out. */
 const lineLabel = (label: string) => label.replace(/(^| · )5h$/, '$15-hour')
 
-function LineLabel({ label }: { label: string }) {
+/** The label, which opens the chart of this limit over time when it has one. */
+function LineLabel({ label, chart }: { label: string; chart?: LimitChartRequest }) {
   const text = lineLabel(label)
+  const className = 'w-36 shrink-0 truncate text-left text-xs text-muted-foreground md:w-38'
+  if (!chart) {
+    return (
+      <span className={className} title={text}>
+        {text}
+      </span>
+    )
+  }
   return (
-    <span className="w-36 shrink-0 truncate text-xs text-muted-foreground md:w-38" title={text}>
+    <button
+      type="button"
+      title={`${text}: chart over time`}
+      aria-label={`Chart ${text} over time`}
+      className={cn(className, 'rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50')}
+      onClick={(e) => {
+        // Not the account row's own click, which opens the account panel.
+        e.stopPropagation()
+        showLimitChart(chart)
+      }}
+    >
       {text}
-    </span>
+    </button>
   )
 }
 
@@ -188,9 +209,12 @@ function MeterLine({
   pctClass,
   end,
   endClass,
+  chart,
   ...props
 }: React.ComponentProps<'div'> & {
   label: string
+  /** The chart its label opens. */
+  chart?: LimitChartRequest
   pct: number
   tone: { track: string; fill: string }
   reserve?: number
@@ -201,7 +225,7 @@ function MeterLine({
   // The rest are the tooltip trigger's handlers and ref, which it passes to its child.
   return (
     <div className="flex min-w-0 cursor-default items-center gap-2 text-[0.8rem]" role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} {...props}>
-      <LineLabel label={label} />
+      <LineLabel label={label} chart={chart} />
       <span className={cn('w-8 shrink-0 font-medium tabular', pctClass)}>{pct}%</span>
       <div className="relative min-w-8 flex-1">
         <div className={cn('h-1 overflow-hidden rounded-[1px]', tone.track)}>
@@ -234,6 +258,7 @@ function LimitMeter({
   held,
   detailed,
   line,
+  chart,
 }: {
   window: LimitWindow
   now: number
@@ -249,6 +274,8 @@ function LimitMeter({
   detailed?: boolean
   /** One line: label, percent, bar, then the reset or hold. */
   line?: boolean
+  /** On a line, the chart its label opens. */
+  chart?: LimitChartRequest
 }) {
   const pct = Math.round(w.left * 100)
   // Kept from an earlier reading an hour or more ago: muted, so it doesn't pass for a fresh one.
@@ -286,6 +313,7 @@ function LimitMeter({
       pctClass={stale ? 'text-muted-foreground' : w.level === 'exhausted' && 'text-critical'}
       end={short}
       endClass={held ? 'font-medium text-foreground' : undefined}
+      chart={chart}
       aria-label={`${w.label} limit left`}
     />
   ) : undefined
@@ -355,6 +383,7 @@ export function PoolMeter({ pool: p, reserve, now, line }: { pool: PoolLimit; re
       tone={tone}
       reserve={reserve}
       end={p.nextReset ? fmtUntil(p.nextReset.at - now) : undefined}
+      chart={{ gauge: gaugeKey(p.provider, p.label) }}
       aria-label={`${providerLabel(p.provider)} ${limit} limit left, all accounts`}
     />
   ) : undefined

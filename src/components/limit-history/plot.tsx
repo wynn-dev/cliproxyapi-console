@@ -1,6 +1,5 @@
 import { addDays, addHours, format, startOfDay, startOfHour } from 'date-fns'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import type { Point } from '@/lib/limit-series'
 import { cn } from '@/lib/utils'
 
 export interface Scales {
@@ -93,8 +92,6 @@ export function Plot({
   )
 }
 
-export const linePath = (pts: Point[], s: Scales) => pts.map((p, i) => `${i ? 'L' : 'M'}${s.x(p.t).toFixed(1)},${s.y(p.left).toFixed(1)}`).join('')
-
 /** Recessive hairlines at 100%, 50% and 0% left, labelled on the left. */
 export function Grid({ s }: { s: Scales }) {
   return (
@@ -112,7 +109,7 @@ export function Grid({ s }: { s: Scales }) {
 }
 
 /** Time ticks at least `minPx` apart: hours within a day and a half, days beyond. */
-export function timeTicks(x0: number, x1: number, s: Scales, minPx = 56) {
+function timeTicks(x0: number, x1: number, s: Scales, minPx = 56) {
   const span = x1 - x0
   const px = s.right - s.left
   const out: { t: number; label: string }[] = []

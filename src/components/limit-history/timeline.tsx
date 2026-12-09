@@ -5,16 +5,18 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useNow } from '@/hooks/use-now'
 import { fmtAbout, fmtAt } from '@/lib/insights'
-import { leftAt, projectedAt, projectionEnd, type LimitSeries } from '@/lib/limit-series'
+import { leftAt, projectedAt, projectionEnd, type LimitSeries, type Point } from '@/lib/limit-series'
 import { cn } from '@/lib/utils'
 import { onShowLimitChart } from './link'
-import { Grid, NowLine, Plot, ReserveLine, TimeAxis, linePath, type Scales } from './plot'
+import { Grid, NowLine, Plot, ReserveLine, TimeAxis, type Scales } from './plot'
 import { useLimitSeries } from './use-series'
 
 /** Account colors, in a fixed order by the account's place in the list (checked apart for color blindness, light and dark). */
 const ACCOUNT_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-7)', 'var(--chart-5)', 'var(--chart-4)']
 /** Past the sixth account, a neutral line rather than a color used twice: the legend names it. */
 const accountColor = (index: number) => ACCOUNT_COLORS[index] ?? 'var(--muted-foreground)'
+
+const linePath = (pts: Point[], s: Scales) => pts.map((p, i) => `${i ? 'L' : 'M'}${s.x(p.t).toFixed(1)},${s.y(p.left).toFixed(1)}`).join('')
 
 const pct = (left: number) => `${Math.round(left * 100)}%`
 
@@ -57,7 +59,7 @@ export function LimitTimeline() {
   const dim = (s: LimitSeries) => (focus && focus !== s.key ? 0.18 : 1)
 
   return (
-    <Card ref={ref} className="scroll-mt-16">
+    <Card ref={ref} id="limits-over-time" className="scroll-mt-16">
       <CardHeader>
         <CardTitle>Limits over time</CardTitle>
         <CardDescription>What each account has left, through its current window to the reset.</CardDescription>

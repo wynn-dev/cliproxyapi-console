@@ -5,7 +5,7 @@ import { paths } from './env.ts'
 import { releaseFable } from './fable.ts'
 import { recordLimitReading } from './limit-history.ts'
 import { fableResetStatus, forgetReset, limitResets, resetOutcome, resetStatus, saveReset, type ResetKind, type ResetOutcome } from './limit-resets.ts'
-import { limitWindows } from './limit-windows.ts'
+import { FABLE_READ_AT, limitWindows } from './limit-windows.ts'
 import { limitReadings, saveReading, type ListedCredential } from './limits.ts'
 import { credentialFile, management } from './management.ts'
 import { releaseFiveHour, reserveStatus } from './reserve.ts'
@@ -404,7 +404,7 @@ const unsettled = new Map<string, { grantId: string; requestId: string; at: numb
 
 /** The windows a reading keeps once a reset cleared the other one, when the limits could not be read again. */
 const KEPT_WINDOWS: Record<ResetKind, RegExp> = {
-  '5h': /^anthropic-ratelimit-unified-7d(_oi)?-(utilization|reset)$/i,
+  '5h': /^(anthropic-ratelimit-unified-7d(_oi)?-(utilization|reset)|x-console-fable-observed-at)$/i,
   fable: /^anthropic-ratelimit-unified-(5h|7d)-(utilization|reset)$/i,
 }
 /** How much of the Fable limit is used, as a reading names it. */
@@ -471,9 +471,14 @@ export async function useLimitReset(name: string, kind: ResetKind = '5h'): Promi
       // one, the account's panel shows the one from the reading before, still used up.
       const last = limitReadings()[name]
       const at = Date.parse(last?.observed_at ?? '')
-      const kept = Object.entries(last?.signals ?? {}).filter(([k]) => at === now || KEPT_WINDOWS[kind].test(k))
-      const unused = kind === 'fable' && !kept.some(([k]) => k.toLowerCase() === FABLE_UTILIZATION)
-      if (unused) kept.push(...Object.entries(canonical({ [FABLE_UTILIZATION]: '0' })))
+      // A Fable window kept from before the reset (FABLE_READ_AT) is as good as none.
+      let kept = Object.entries(last?.signals ?? {}).filter(([k]) => at === now || KEPT_WINDOWS[kind].test(k))
+      const keptFable = kept.some(([k]) => k.toLowerCase() === FABLE_READ_AT.toLowerCase())
+      const unused = kind === 'fable' && (keptFable || !kept.some(([k]) => k.toLowerCase() === FABLE_UTILIZATION))
+      if (unused) {
+        kept = kept.filter(([k]) => !/^(anthropic-ratelimit-unified-7d_oi-|x-console-fable-observed-at$)/i.test(k))
+        kept.push(...Object.entries(canonical({ [FABLE_UTILIZATION]: '0' })))
+      }
       if (at < now || (at === now && unused)) saveReading(name, now, Object.fromEntries(kept), true)
       await (kind === 'fable' ? releaseFable(name, now) : releaseFiveHour(f, now)).catch((err: Error) => console.error(`Limit reset: ${err.message}`))
     }

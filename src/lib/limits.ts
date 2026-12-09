@@ -4,12 +4,13 @@ export * from '../../server/limit-windows.ts'
 
 /**
  * CPA's live reading and the console's stored one (kept across restarts, or from a limit check):
- * the newer one, and the other for the model-scoped limits the newer one may lack.
+ * the newer one, and the other for the model-scoped limits the newer one may lack. The stored one
+ * wins a tie: it is the live one stored, with the last Fable window kept when the live one has none.
  */
 export function accountReadings(live: LimitReading | undefined, stored: LimitReading | undefined) {
   if (!hasReading(live)) return { reading: stored }
   if (!hasReading(stored)) return { reading: live }
-  return Date.parse(stored.observed_at ?? '') > Date.parse(live.observed_at ?? '') ? { reading: stored, older: live } : { reading: live, older: stored }
+  return Date.parse(stored.observed_at ?? '') >= Date.parse(live.observed_at ?? '') ? { reading: stored, older: live } : { reading: live, older: stored }
 }
 
 export interface PoolLimit {

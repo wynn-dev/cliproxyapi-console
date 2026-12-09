@@ -26,7 +26,21 @@ export interface LimitWindow {
   /** The window reset after the reading was taken, so nothing has been used since. */
   reset: boolean
   level: 'ok' | 'warning' | 'exhausted'
+  /**
+   * When the window was read, set only when that was before the reading's other windows: a Fable
+   * limit kept from an earlier reading because the newest one has none (see FABLE_READ_AT).
+   */
+  observedAt?: number
 }
+
+/**
+ * Anthropic sends the Fable window (`7d_oi`) only on replies from Fable models, and CPA keeps the
+ * headers of an account's last reply alone, so after any other model's reply the account's reading
+ * has no Fable limit. The console then keeps the last Fable window it knew in the stored reading
+ * (limits.ts), with this key saying when that window was read (ms). The console's own key, never a
+ * provider header.
+ */
+export const FABLE_READ_AT = 'X-Console-Fable-Observed-At'
 
 const num = (v: string | undefined) => {
   const n = Number(v)
@@ -61,11 +75,20 @@ export function limitWindows(provider: string, reading: LimitReading | undefined
   const s = Object.fromEntries(Object.entries(reading.signals).map(([k, v]) => [k.toLowerCase(), v]))
   const observedAt = Date.parse(reading.observed_at ?? '') || now
   const out: LimitWindow[] = []
-  const add = (w: { id: string; label: string; used: number; resetsAt?: number; rejected?: boolean; warned?: boolean }) => {
+  const add = (w: { id: string; label: string; used: number; resetsAt?: number; rejected?: boolean; warned?: boolean; observedAt?: number }) => {
     const reset = w.resetsAt !== undefined && w.resetsAt <= now
     const used = reset ? 0 : Math.min(1, Math.max(0, w.used))
     const level = reset ? 'ok' : w.rejected || w.used >= 1 ? 'exhausted' : w.warned || w.used >= 0.8 ? 'warning' : 'ok'
-    out.push({ id: w.id, label: w.label, used, left: level === 'exhausted' ? 0 : 1 - used, resetsAt: reset ? undefined : w.resetsAt, reset, level })
+    out.push({
+      id: w.id,
+      label: w.label,
+      used,
+      left: level === 'exhausted' ? 0 : 1 - used,
+      resetsAt: reset ? undefined : w.resetsAt,
+      reset,
+      level,
+      ...(w.observedAt ? { observedAt: w.observedAt } : {}),
+    })
   }
 
   if (provider === 'claude') {
@@ -80,7 +103,16 @@ export function limitWindows(provider: string, reading: LimitReading | undefined
       if (used === undefined) continue
       const reset = num(s[`${prefix}${id}-reset`])
       const status = s[`${prefix}${id}-status`]
-      add({ id, label: CLAUDE_LABELS[id] ?? id, used, resetsAt: reset ? reset * 1000 : undefined, rejected: status === 'rejected', warned: status === 'allowed_warning' })
+      const keptAt = id === '7d_oi' ? num(s[FABLE_READ_AT.toLowerCase()]) : undefined
+      add({
+        id,
+        label: CLAUDE_LABELS[id] ?? id,
+        used,
+        resetsAt: reset ? reset * 1000 : undefined,
+        rejected: status === 'rejected',
+        warned: status === 'allowed_warning',
+        observedAt: keptAt && keptAt < observedAt ? keptAt : undefined,
+      })
     }
   } else if (provider === 'codex') {
     const windows: { scope: string; slot: string }[] = []
@@ -136,7 +168,8 @@ export function extraUsage(provider: string, reading: LimitReading | undefined, 
   // Retry-After comes with a rejected request, which was not billed.
   if (!BILLING.has(s[`${p}overage-status`]) || s['retry-after']) return undefined
 
-  const windows = limitWindows(provider, reading, now)
+  // A Fable window kept from an earlier reading says nothing about the reply this one came with.
+  const windows = limitWindows(provider, reading, now).filter((w) => w.observedAt === undefined)
   // A model-scoped window (Fable) that ran out turns the overall status `rejected` too. With both
   // shared windows reported and allowed, and the representative claim not naming one, only that
   // model bills, and the Fable reserve holds just that model (fable.ts). Callers only ask while
@@ -148,8 +181,7 @@ export function extraUsage(provider: string, reading: LimitReading | undefined, 
     !/(^|[^a-z_])(5h|7d|five_hour|seven_day)($|[^a-z_])/.test(s[`${p}representative-claim`] ?? '')
   const modelOnly = sharedOk && windows.some((w) => !SHARED.has(w.id) && w.level === 'exhausted')
   const rejected = s[`${p}status`] === 'rejected' && !modelOnly
-  // Every response carries every window, so a model-scoped window that ran out only means billing
-  // while the overall status says so too.
+  // A model-scoped window that ran out only means billing while the overall status says so too.
   const out = windows.filter((w) => w.level === 'exhausted' && w.resetsAt !== undefined && (SHARED.has(w.id) || rejected))
   if (out.length) return { windows: out.map((w) => w.label), until: Math.max(...out.map((w) => w.resetsAt!)) }
   // Once a window has reset since the reading, it no longer says anything about now.

@@ -6,6 +6,7 @@ import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono, type Context } from 'hono'
 import { proxy } from 'hono/proxy'
 import { accessLog } from './access-log.ts'
+import { agyStatus } from './agy.ts'
 import { authenticate, extractKey } from './auth.ts'
 import { failInstall, installProgress, installRelease, installedVersion, latestRelease } from './binary.ts'
 import { configExists, readCpaConfig, writeInitialConfig } from './cpa-config.ts'
@@ -232,6 +233,9 @@ const holdStatus = () => ({ ...reserveStatus(), fable: fableStatus(), warnings: 
 app.get('/console/api/reserve', (c) => c.json(holdStatus()))
 
 app.get('/console/api/limit-checks', (c) => c.json(limitCheckStatus()))
+
+/** Each Antigravity account's quota read through the Antigravity CLI (agy.ts). */
+app.get('/console/api/agy', (c) => c.json(agyStatus()))
 
 app.put('/console/api/limit-checks', async (c) => {
   const body: { enabled?: unknown } = await c.req.json().catch(() => ({}))

@@ -1,10 +1,12 @@
+import { useQuery } from '@tanstack/react-query'
 import { Countdown } from '@/components/credentials/status'
 import { holdLabel, reserveHold } from '@/components/credentials/lib'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { fmtAgo, fmtWhen } from '@/lib/format'
 import { RESERVE_WINDOWS, gaugeKey, limitWindows, type LimitReading, type LimitWindow, type PoolLimit } from '@/lib/limits'
 import { providerLabel } from '@/lib/providers'
-import type { Credential, ReserveStatus } from '@/lib/types'
+import { queries } from '@/lib/queries'
+import type { AgyStatus, Credential, ReserveStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 function fmtUntil(ms: number) {
@@ -27,6 +29,15 @@ export function accountWindows(provider: string, reading: LimitReading | undefin
   const fresh = limitWindows(provider, reading, now)
   const kept = limitWindows(provider, older, now).filter((w) => !SHARED_WINDOWS.has(w.id) && !fresh.some((f) => f.id === w.id))
   return { fresh, kept }
+}
+
+/** Why an Antigravity account shows no limits: its quota is read through agy (server/agy.ts). */
+function antigravityNote(agy: AgyStatus | undefined, c: Credential) {
+  if (c.disabled) return "No limits: agy doesn't read this account's quota while it's turned off."
+  if (agy?.state === 'unsupported') return 'No limits: Antigravity quotas are read through the Antigravity CLI (agy), which the console only runs on Linux.'
+  if (agy?.state === 'missing') return "No limits: install the Antigravity CLI (agy) on the console's machine to see this account's quota."
+  const error = agy?.accounts[c.name]?.error
+  return error ? `No limits: agy couldn't read this account's quota: ${error}` : 'Reading the quota through the Antigravity CLI (agy)…'
 }
 
 /** An account's limit meters, captioned with the reserve hold when there is one. */
@@ -58,6 +69,7 @@ export function AccountMeters({
   columns?: string[]
   className?: string
 }) {
+  const agy = useQuery({ ...queries.agy(), enabled: c.provider === 'antigravity' }).data
   const observedAt = reading?.observed_at ? Date.parse(reading.observed_at) : undefined
   const olderAt = older?.observed_at ? Date.parse(older.observed_at) : undefined
   // A check stores its reading with its own time, so equal times mean the reading came from it.
@@ -87,7 +99,7 @@ export function AccountMeters({
     return (
       <p className={cn('text-xs text-muted-foreground', columns && 'col-span-full self-center', className)}>
         {c.provider === 'antigravity'
-          ? "No limits: CLIProxyAPI doesn't report Antigravity quotas, and the console doesn't ask Google for them."
+          ? antigravityNote(agy, c)
           : ['claude', 'codex'].includes(c.provider)
             ? "No reading yet. Limits appear after this account's next request."
             : 'This provider does not report usage limits.'}
@@ -95,7 +107,8 @@ export function AccountMeters({
     )
   }
   const meter = ({ w, at, checked, kept }: (typeof meters)[number]) => {
-    const id = RESERVE_WINDOWS[w.label]
+    // No reserve covers Antigravity accounts, whose Gemini limits share the 5-hour and weekly labels.
+    const id = c.provider === 'antigravity' ? undefined : RESERVE_WINDOWS[w.label]
     const isFable = c.provider === 'claude' && w.label === 'Fable'
     return (
       <LimitMeter

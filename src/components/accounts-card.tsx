@@ -22,7 +22,7 @@ import { accountReadings, gaugeKey, limitWindows, poolLimits } from '@/lib/limit
 import { providerLabel } from '@/lib/providers'
 import { queries, useGaugeToggle } from '@/lib/queries'
 import { hasAccountPool, keepsCachesWarm, routingOf, strategyLabel } from '@/lib/routing'
-import type { Credential, LimitCheck, ReserveStatus } from '@/lib/types'
+import type { AgyStatus, Credential, LimitCheck, ReserveStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const PROVIDER_ORDER = ['claude', 'codex', 'antigravity']
@@ -44,6 +44,7 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
   const hiddenList = useQuery({ ...queries.gauges(), enabled: running }).data?.hidden
   const hidden = new Set(hiddenList)
   const files = credentials.data?.files ?? []
+  const agy = useQuery({ ...queries.agy(), enabled: running && files.some((c) => c.provider === 'antigravity') })
   // Accounts turned off by hand stay on Credentials; which ones the console turned off is known once the reserve is in.
   const accounts = files.filter((c) => !turnedOff(c, reserveHold(c, reserve.data))).sort(byRoutingOrder)
   const routing = routingOf(config.data)
@@ -166,7 +167,7 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
                   key={c.id}
                   account={c}
                   readings={accountReadings(c.quota, stored.data?.[c.name])}
-                  check={checks.data?.enabled ? checks.data.accounts[c.name] : undefined}
+                  check={c.provider === 'antigravity' ? agyCheck(agy.data, c.name) : checks.data?.enabled ? checks.data.accounts[c.name] : undefined}
                   reserve={reserve.data}
                   hidden={hidden}
                   columns={columns}
@@ -194,6 +195,15 @@ const COLUMN_ORDER = ['5h', 'Weekly', 'Fable']
 const COLUMN_LABEL: Record<string, string> = { '5h': '5-hour' }
 /** Account, then one cell per limit column; on phones each meter gets its own line. */
 const ROW_GRID = 'grid items-center gap-x-6 gap-y-1.5 md:grid-cols-[minmax(0,13rem)_repeat(var(--cols),minmax(0,1fr))]'
+
+/**
+ * An Antigravity account's last read through agy, as a limit check. Without a reading the meters
+ * cell already says why, so the failure isn't repeated under the account.
+ */
+function agyCheck(agy: AgyStatus | undefined, name: string): LimitCheck | undefined {
+  const a = agy?.accounts[name]
+  return a && (a.okAt ? a : { ...a, error: undefined })
+}
 
 function Empty({ children }: { children: React.ReactNode }) {
   return <div className="py-6 text-sm text-muted-foreground">{children}</div>
@@ -272,7 +282,7 @@ function AccountRow({
           )}
           {checkFailed ? (
             <span className="block truncate" title={check.error}>
-              Limit check failed: {check.error}
+              {c.provider === 'antigravity' ? 'Reading through agy failed' : 'Limit check failed'}: {check.error}
             </span>
           ) : (
             checked && <span> · checked {fmtAgo(observedAt)}</span>

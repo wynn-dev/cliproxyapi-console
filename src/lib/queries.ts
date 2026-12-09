@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { consoleApi, mgmt } from './api'
 import { fmtWhen } from './format'
 import type { LimitReading } from './limits'
-import type { ApiKeyGroup, ConsoleStatus, CredentialsList, LimitChecks, LimitResetKind, OrderStatus, ReleaseInfo, ReserveStatus, UsageFacets, UsageSummary, V8Config } from './types'
+import type { AgyStatus, ApiKeyGroup, ConsoleStatus, CredentialsList, LimitChecks, LimitResetKind, OrderStatus, ReleaseInfo, ReserveStatus, UsageFacets, UsageSummary, V8Config } from './types'
 
 export const queries = {
   status: () =>
@@ -61,6 +61,13 @@ export const queries = {
     queryOptions({
       queryKey: ['console', 'limit-checks'],
       queryFn: () => consoleApi<LimitChecks>('/limit-checks'),
+      refetchInterval: 30_000,
+    }),
+  /** Antigravity quotas read through the Antigravity CLI: whether it can run, and each account's last read. */
+  agy: () =>
+    queryOptions({
+      queryKey: ['console', 'agy'],
+      queryFn: () => consoleApi<AgyStatus>('/agy'),
       refetchInterval: 30_000,
     }),
   /** Limit gauges the Overview leaves out, by gaugeKey. */

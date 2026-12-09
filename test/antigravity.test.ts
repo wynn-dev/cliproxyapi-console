@@ -98,7 +98,7 @@ describe('Antigravity accounts', () => {
     assert.deepEqual(new Set(cpa.calls.map((c) => c.auth_index)), new Set(['idx-claude']))
   })
 
-  test('have no limits, and are left out of the limits added up across accounts', () => {
+  test('take no limits from what CPA reports, and are left out of the limits added up across accounts', () => {
     const now = Date.now()
     assert.deepEqual(limitWindows('antigravity', { observed_at: iso(now), signals: { 'x-anything': '1' } }, now), [])
     assert.deepEqual(poolLimits([{ provider: 'antigravity' }, { provider: 'antigravity' }], now), [])

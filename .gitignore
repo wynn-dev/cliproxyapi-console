@@ -25,3 +25,8 @@ dist-ssr
 data/
 dist-server
 .claude/
+
+# Binary builds (scripts/build.ts)
+/build
+/release
+/.cache

@@ -2,7 +2,6 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { getConnInfo } from '@hono/node-server/conninfo'
-import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono, type Context } from 'hono'
 import { proxy } from 'hono/proxy'
 import { accessLog } from './access-log.ts'
@@ -10,7 +9,7 @@ import { agyStatus } from './agy.ts'
 import { authenticate, authenticateClient, extractKey } from './auth.ts'
 import { failInstall, installProgress, installRelease, installedVersion, latestRelease } from './binary.ts'
 import { configExists, readCpaConfig, writeInitialConfig } from './cpa-config.ts'
-import { PACKAGE, defaults, env, paths } from './env.ts'
+import { INSTALL_URL, defaults, env, paths } from './env.ts'
 import { insights } from './insights.ts'
 import { limitHistory } from './limit-history.ts'
 import { clientKey, mcpHandler } from './mcp.ts'
@@ -21,16 +20,18 @@ import { fableStatus } from './fable.ts'
 import { apiKeyStatus, setBalance, setFallback } from './fallback.ts'
 import { orderStatus, setOrderEnabled, setOwnPriority } from './order.ts'
 import { type ReserveLimits, reserveStatus, setHoldExtraUsage, setReleaseWhenAllHeld, setReserveLimits } from './reserve.ts'
-import { appDirs, isVersion, startRollback, startUpdate, unsupportedReason, updateProgress, versionIn } from './self-update.ts'
+import { appDirs, commandIn, isVersion, latestEdge, startRollback, startUpdate, unsupportedReason, updateProgress, versionIn } from './self-update.ts'
+import { repointService } from './service.ts'
 import { share, snapshot } from './share.ts'
 import { shutdown } from './shutdown.ts'
+import { serveSpa } from './spa.ts'
 import { signInResult, signInWarnings, watchSignIn } from './sign-in.ts'
 import { readState, updateState } from './state.ts'
 import { supervisor } from './supervisor.ts'
 import { networkAddresses } from './urls.ts'
+import { VERSION, inBinary } from './version.ts'
 import { clearUsage, collector, type UsageFilter, usageFacets, usageReady, usageRequests, usageSummary } from './usage.ts'
 
-const pkg = JSON.parse(fs.readFileSync(path.join(paths.root, 'package.json'), 'utf8')) as { version: string }
 
 const setupTokenFile = path.join(paths.data, 'setup-token')
 
@@ -99,7 +100,7 @@ app.use('*', async (c, next) => {
 // --- Public: first-run state and setup -------------------------------------------------------
 
 app.get('/console/api/state', (c) =>
-  c.json({ configured: configExists(), installing: installProgress(), consoleVersion: pkg.version }),
+  c.json({ configured: configExists(), installing: installProgress(), consoleVersion: VERSION }),
 )
 
 app.post('/console/api/setup', async (c) => {
@@ -147,7 +148,7 @@ function health(c: Context) {
   return c.json(
     {
       status,
-      consoleVersion: pkg.version,
+      consoleVersion: VERSION,
       cpa: {
         state: p.state,
         uptimeSeconds: p.state === 'running' && p.startedAt ? Math.round((Date.now() - p.startedAt) / 1000) : null,
@@ -201,14 +202,14 @@ app.use('/console/api/*', async (c, next) => {
 app.get('/console/api/status', (c) => {
   const cfg = readCpaConfig()
   return c.json({
-    consoleVersion: pkg.version,
+    consoleVersion: VERSION,
     dataDir: paths.data,
     process: supervisor.snapshot(),
     cpa: { version: installedVersion() ?? null, install: installProgress() ?? null },
     config: cfg ? { host: cfg.host, port: cfg.port, tls: cfg.tls, clientKeys: cfg.clientKeys } : null,
     addresses: networkAddresses(),
     service: env.service,
-    serviceCommand: consoleCommand(true),
+    serviceCommand: serviceCommand(),
     collector: { lastPollAt: collector.lastPollAt || null, lastError: collector.lastError ?? null, accessLogError: accessLog.lastError ?? null },
   })
 })
@@ -383,28 +384,43 @@ app.get('/console/api/process/output', (c) => c.json(supervisor.output(Number(c.
 
 let consoleLatest: { at: number; version: string } | undefined
 
-/** Runs, or installs as a service, the latest nightly with this console's options. */
-function consoleCommand(service = env.service) {
-  const args = ['npx', '-y', PACKAGE]
-  if (service) args.push('service', 'install')
+const shellQuote = (a: string) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)
+
+/** This console's options that differ from the defaults, for a command that starts it again. */
+function options() {
+  const args: string[] = []
   if (paths.data !== defaults.data) args.push('--data', paths.data)
   if (env.port !== defaults.port) args.push('--port', String(env.port))
   if (env.host !== defaults.host) args.push('--host', env.host)
-  return args.map((a) => (/^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)).join(' ')
+  return args.map(shellQuote)
 }
 
-/** Newest console nightly: the npm package's `latest` tag. */
+/** The binary as a command: by name when it is the one on PATH. */
+function binaryCommand() {
+  const dir = path.dirname(process.execPath)
+  return (process.env.PATH ?? '').split(path.delimiter).includes(dir) && path.basename(process.execPath) === 'cliproxyui' ? 'cliproxyui' : shellQuote(process.execPath)
+}
+
+/** Installs the newest edge build, then runs it (or installs it as a service) with this console's options. */
+function updateCommand(service = env.service) {
+  return [`curl -fsSL ${INSTALL_URL} | sh &&`, '~/.local/bin/cliproxyui', ...(service ? ['service', 'install'] : []), ...options()].join(' ')
+}
+
+/** Installs this console as a service: this binary, or else the newest edge build. */
+function serviceCommand() {
+  return inBinary ? [binaryCommand(), 'service', 'install', ...options()].join(' ') : updateCommand(true)
+}
+
+/** Newest console build: the rolling edge release on GitHub. */
 app.get('/console/api/console/latest', async (c) => {
   if (!consoleLatest || Date.now() - consoleLatest.at > 30 * 60_000) {
     try {
-      const res = await fetch(`https://registry.npmjs.org/${PACKAGE}/latest`)
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      consoleLatest = { at: Date.now(), version: ((await res.json()) as { version: string }).version }
+      consoleLatest = { at: Date.now(), version: await latestEdge() }
     } catch (err) {
       return c.json({ error: `Could not check for console updates: ${(err as Error).message}` }, 502)
     }
   }
-  return c.json({ current: pkg.version, latest: consoleLatest.version, service: env.service, command: consoleCommand(), ...selfUpdate() })
+  return c.json({ current: VERSION, latest: consoleLatest.version, service: env.service, command: updateCommand(), ...selfUpdate() })
 })
 
 /** Exit code that makes the service manager start the console again (systemd restarts on failure). */
@@ -413,15 +429,16 @@ const RESTART_EXIT = 75
 /** Whether Update installs from here, the version a rollback restores, and any update in progress. */
 function selfUpdate() {
   const reason = unsupportedReason()
+  const { prev } = appDirs()
   return {
     canUpdate: !reason,
-    previous: reason ? null : (versionIn(appDirs().prev) ?? null),
+    previous: reason || !commandIn(prev) ? null : (versionIn(prev) ?? null),
     progress: updateProgress() ?? null,
   }
 }
 
 // Answered first, so the browser hears it before the console goes down.
-const restartSoon = () => setTimeout(() => void shutdown(RESTART_EXIT), 500)
+const hooks = { repoint: repointService, restart: () => setTimeout(() => void shutdown(RESTART_EXIT), 500) }
 
 app.get('/console/api/console/update', (c) => c.json(selfUpdate()))
 
@@ -429,10 +446,10 @@ app.post('/console/api/console/update', async (c) => {
   const reason = unsupportedReason()
   if (reason) return c.json({ error: reason }, 403)
   const { version } = await c.req.json<{ version?: unknown }>().catch(() => ({ version: undefined }))
-  if (!isVersion(version)) return c.json({ error: 'version must be a version such as 0.1.0-nightly.12' }, 400)
-  if (version === pkg.version) return c.json({ error: `Already on ${version}` }, 409)
+  if (!isVersion(version)) return c.json({ error: 'version must be a version such as 0.1.0-edge.12' }, 400)
+  if (version === VERSION) return c.json({ error: `Already on ${version}` }, 409)
   try {
-    return c.json(startUpdate(version, restartSoon), 202)
+    return c.json(startUpdate(version, hooks), 202)
   } catch (err) {
     return c.json({ error: (err as Error).message }, 409)
   }
@@ -442,7 +459,7 @@ app.post('/console/api/console/rollback', async (c) => {
   const reason = unsupportedReason()
   if (reason) return c.json({ error: reason }, 403)
   try {
-    return c.json(await startRollback(restartSoon), 202)
+    return c.json(await startRollback(hooks), 202)
   } catch (err) {
     return c.json({ error: (err as Error).message }, 409)
   }
@@ -545,8 +562,4 @@ app.all('/v8/management/*', async (c) => {
 
 // --- Static SPA -----------------------------------------------------------------------------
 
-if (!env.dev) {
-  const root = path.relative(process.cwd(), paths.dist)
-  app.use('/*', serveStatic({ root }))
-  app.get('*', serveStatic({ root, path: 'index.html' }))
-}
+if (!env.dev) serveSpa(app)

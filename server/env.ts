@@ -1,7 +1,6 @@
 import os from 'node:os'
 import path from 'node:path'
-
-const root = path.resolve(import.meta.dirname, '..')
+import { root } from './version.ts'
 
 export const defaults = { data: path.join(os.homedir(), '.cpa-console'), host: '0.0.0.0', port: 8320 }
 
@@ -34,5 +33,10 @@ export const env = {
 }
 
 export const CPA_REPO = 'router-for-me/CLIProxyAPI'
-/** The console's npm package. Its default `latest` tag is the rolling nightly. */
+/** The console's own repo, whose rolling `edge` release carries the binaries. */
+export const REPO = 'wynn-dev/cliproxyapi-console'
+/** Where updates come from; CPA_CONSOLE_DOWNLOAD_URL replaces it, for a mirror. */
+export const EDGE_URL = process.env.CPA_CONSOLE_DOWNLOAD_URL?.replace(/\/+$/, '') || `https://github.com/${REPO}/releases/download/edge`
+export const INSTALL_URL = `https://raw.githubusercontent.com/${REPO}/main/install.sh`
+/** The npm package the console shipped as before the binary; installs from then still run from it. */
 export const PACKAGE = 'cliproxyui'

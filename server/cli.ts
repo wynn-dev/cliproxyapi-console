@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 
@@ -37,11 +36,6 @@ if (values.help) {
   console.log(HELP)
   process.exit(0)
 }
-if (values.version) {
-  const pkg = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../package.json'), 'utf8')) as { version: string }
-  console.log(pkg.version)
-  process.exit(0)
-}
 
 // env.ts reads these at import time, so set them before loading the rest of the server.
 if (values.port) process.env.PORT = values.port
@@ -50,8 +44,11 @@ if (values.data) process.env.CPA_CONSOLE_DATA = path.resolve(values.data)
 
 const [command = 'start', sub] = positionals
 
-try {
-  if (command === 'start') {
+// No top-level await: the binary runs this bundled as CommonJS (see scripts/build.ts).
+async function main() {
+  if (values.version) {
+    console.log((await import('./version.ts')).VERSION)
+  } else if (command === 'start') {
     const { startServer } = await import('./index.ts')
     await startServer({ open: !values['no-open'] && process.stdout.isTTY })
   } else if (command === 'service') {
@@ -64,7 +61,9 @@ try {
   } else {
     throw new Error(`Unknown command "${command}".\n\n${HELP}`)
   }
-} catch (err) {
+}
+
+main().catch((err) => {
   console.error((err as Error).message)
   process.exit(1)
-}
+})

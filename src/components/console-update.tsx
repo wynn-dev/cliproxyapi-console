@@ -33,10 +33,19 @@ interface ConsoleLatest extends SelfUpdate {
   command: string
 }
 
-const nightly = (v: string) => Number(v.match(/-nightly\.(\d+)$/)?.[1] ?? NaN)
-const short = (v: string) => v.replace(/^.*-nightly\./, '#')
+/**
+ * Orders builds: any edge build (the binary) comes after any npm build from before it, so an npm install
+ * is offered the move onto the binary. Development builds have neither and never prompt.
+ */
+function build(v: string) {
+  const m = v.match(/-(edge|nightly)\.(\d+)$/)
+  return m ? (m[1] === 'edge' ? 1e9 : 0) + Number(m[2]) : NaN
+}
+const short = (v: string) => v.replace(/^\d+\.\d+\.\d+-edge\./, '#')
+/** Still the npm package, from before the console shipped as a binary. */
+const fromNpm = (v: string) => v.includes('-nightly.')
 
-/** Console version in the sidebar footer, with an update (or the command for one) when a newer nightly exists. */
+/** Console version in the sidebar footer, with an update (or the command for one) when a newer build exists. */
 export function ConsoleVersion({ version }: { version?: string }) {
   const { data } = useQuery({
     queryKey: ['console', 'latest'],
@@ -44,8 +53,7 @@ export function ConsoleVersion({ version }: { version?: string }) {
     staleTime: 30 * 60_000,
     retry: false,
   })
-  // Development builds have no nightly number and never prompt.
-  const outdated = data && nightly(data.latest) > nightly(data.current)
+  const outdated = data && build(data.latest) > build(data.current)
   const canRollBack = data?.canUpdate && data.previous
 
   const label = (
@@ -77,10 +85,10 @@ export function ConsoleVersion({ version }: { version?: string }) {
             <DialogHeader>
               <DialogTitle>Update CPA Console</DialogTitle>
               <DialogDescription>
-                You're on {data.current}; the latest nightly is {data.latest}.{' '}
+                You're on {data.current}; the latest build is {data.latest}.{' '}
                 {data.service
-                  ? 'Run this on the server. It reinstalls the service with the latest nightly and keeps your data and CLIProxyAPI settings.'
-                  : 'Stop the console, then run this on the server to start the latest nightly.'}
+                  ? 'Run this on the server. It installs the latest build and reinstalls the service with it, keeping your data and CLIProxyAPI settings.'
+                  : 'Stop the console, then run this on the server. It installs the latest build and starts it.'}
               </DialogDescription>
             </DialogHeader>
             <div className="relative">
@@ -148,12 +156,14 @@ function SelfUpdateDialog({ data, outdated }: { data: ConsoleLatest; outdated: b
         <DialogDescription>
           {outdated ? (
             <>
-              You're on {data.current}; the latest nightly is {data.latest}. Update installs it beside the running version and checks it
-              starts, then restarts the console on it. The console and CLIProxyAPI are down for a few seconds; your data and settings are
-              kept.
+              You're on {data.current}; the latest build is {data.latest}.{' '}
+              {fromNpm(data.current)
+                ? 'Update moves this console off npm onto the standalone binary: it downloads it beside the running version, checks it starts, points the service at it and restarts. '
+                : 'Update downloads it beside the running version and checks it starts, then restarts the console on it. '}
+              The console and CLIProxyAPI are down for a few seconds; your data and settings are kept.
             </>
           ) : (
-            <>You're on the latest nightly, {data.current}.</>
+            <>You're on the latest build, {data.current}.</>
           )}
         </DialogDescription>
       </DialogHeader>

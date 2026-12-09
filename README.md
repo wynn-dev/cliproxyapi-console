@@ -109,23 +109,33 @@ serves only the readings the console already has: no request goes to a provider 
 It takes the client key your harness already sends to CPA, and finds the account from that key's requests of the last
 6 hours: the account that answered the newest one is the current one. When none did, or other sessions share the key,
 it says so, and returns the pool. Connect with the same key the harness uses for CPA, so the answer is about its own
-traffic. Replace `<console-host>` and `<client key>` (the Overview shows the keys).
+traffic, and give each harness a key of its own. **Connect → Limits for agents** in the console shows these with the
+address and a key filled in; here, replace `<console-host>` and `<client key>` (the Overview shows the keys).
 
-Claude Code:
+Claude Code (`--scope user` adds it for every project):
 
 ```sh
-claude mcp add --transport http cpa-limits http://<console-host>:8320/console/mcp --header "Authorization: Bearer <client key>"
+claude mcp add --scope user --transport http cpa-limits http://<console-host>:8320/console/mcp --header "Authorization: Bearer <client key>"
 ```
 
-Codex, in `~/.codex/config.toml`, with the key in the `CPA_CLIENT_KEY` environment variable:
+Codex, in `~/.codex/config.toml` (it applies with `--profile cliproxy` too):
 
 ```toml
 [mcp_servers.cpa-limits]
 url = "http://<console-host>:8320/console/mcp"
-bearer_token_env_var = "CPA_CLIENT_KEY"
+http_headers = { Authorization = "Bearer <client key>" }
 ```
 
-Antigravity, in `mcp_config.json` (**MCP Servers → Manage MCP Servers → View raw config**):
+To keep the key out of the file, use `bearer_token_env_var = "CPA_CLIENT_KEY"` instead of `http_headers`, with the key
+in that environment variable.
+
+The Antigravity CLI:
+
+```sh
+agy mcp add --header "Authorization: Bearer <client key>" cpa-limits http://<console-host>:8320/console/mcp
+```
+
+The Antigravity app, in `mcp_config.json` (**MCP Servers → Manage MCP Servers → View raw config**):
 
 ```json
 {

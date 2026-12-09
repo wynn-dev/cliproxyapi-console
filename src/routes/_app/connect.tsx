@@ -198,7 +198,101 @@ function Connect() {
           </CardContent>
         </Tabs>
       </Card>
+
+      <LimitsMcp url={mcpUrl(host)} clientKey={shown} initial={tool === 'other' ? 'claude-code' : tool} />
     </>
+  )
+}
+
+/** The console's MCP server at the chosen host: this page's own origin when the host is the page's, else the same scheme and port. */
+function mcpUrl(host: string) {
+  const { protocol, hostname, port, origin } = window.location
+  if (host === hostname) return `${origin}/console/mcp`
+  return `${protocol}//${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}${port ? `:${port}` : ''}/console/mcp`
+}
+
+type Harness = Exclude<ToolId, 'other'>
+const HARNESSES = TOOLS.filter((t) => t.id !== 'other').map((t) => ({ value: t.id as Harness, label: t.label }))
+
+/** The console's read-only limits MCP server (server/mcp.ts): its URL, its two tools and how each harness adds it. */
+function LimitsMcp({ url, clientKey, initial }: { url: string; clientKey: string; initial: Harness }) {
+  const [harness, setHarness] = useState<Harness>(initial)
+  const setup = {
+    'claude-code': {
+      code: `claude mcp add --scope user --transport http cpa-limits ${url} --header "Authorization: Bearer ${clientKey}"`,
+      note: 'Terminal',
+      description: (
+        <>
+          Run this once; it adds the server for all your projects. In Claude Code, <Code>/mcp</Code> then lists <Code>cpa-limits</Code> as connected.
+        </>
+      ),
+    },
+    codex: {
+      code: `[mcp_servers.cpa-limits]\nurl = "${url}"\nhttp_headers = { Authorization = "Bearer ${clientKey}" }`,
+      note: '~/.codex/config.toml',
+      description: (
+        <>
+          Add this to Codex's main settings file. It applies to plain <Code>codex</Code> and to <Code>codex --profile cliproxy</Code> alike. In Codex,{' '}
+          <Code>/mcp</Code> then lists its two tools.
+        </>
+      ),
+    },
+    antigravity: {
+      code: `agy mcp add --header "Authorization: Bearer ${clientKey}" cpa-limits ${url}`,
+      note: 'Terminal',
+      description: (
+        <>
+          Run this once. <Code>agy mcp list</Code> then shows <Code>cpa-limits</Code>.
+        </>
+      ),
+    },
+  }[harness]
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Limits for agents</CardTitle>
+        <CardDescription>Lets an agent ask how much of its usage limits is left. It only reads; it changes nothing.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        <div className="max-w-xl">
+          <Field label="MCP server URL" value={url} />
+        </div>
+        <dl className="grid gap-x-6 gap-y-2.5 text-sm sm:grid-cols-[7rem_minmax(0,1fr)]">
+          <dt>
+            <Code>my_limits</Code>
+          </dt>
+          <dd className="text-pretty text-muted-foreground">
+            The account answering this agent's requests: each limit's % left, when it resets and how old that reading is, plus the other accounts of the
+            same provider. It can narrow to one model.
+          </dd>
+          <dt>
+            <Code>pool_limits</Code>
+          </dt>
+          <dd className="text-pretty text-muted-foreground">Every account's limits, by provider: Claude, Codex and Antigravity. It can narrow to one provider.</dd>
+        </dl>
+        <div className="space-y-2.5">
+          <div className="space-y-1">
+            <div className="text-sm leading-6 font-medium">Add it to your agent</div>
+            <p className="text-sm text-pretty text-muted-foreground">{setup.description}</p>
+          </div>
+          <Snippet
+            code={setup.code}
+            label={
+              <span className="flex min-w-0 items-center gap-3">
+                <Choice value={harness} onChange={setHarness} options={HARNESSES} />
+                <span className="truncate font-mono">{setup.note}</span>
+              </span>
+            }
+          />
+        </div>
+        <p className="text-sm text-pretty text-muted-foreground">
+          <span className="font-medium text-foreground">Use a separate client key for each agent.</span> The server works out which account is "yours"
+          from the newest request sent with the key, so agents sharing one key can be told about each other's account. Pick or create the key under
+          Address and key above; it is filled in here.
+        </p>
+      </CardContent>
+    </Card>
   )
 }
 

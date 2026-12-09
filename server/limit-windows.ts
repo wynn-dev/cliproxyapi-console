@@ -3,10 +3,9 @@
  * (`anthropic-ratelimit-unified-*` for Claude, `x-codex-*` for Codex). Shared by the server (the
  * account reserve) and the SPA, so it imports nothing.
  *
- * Antigravity (Gemini subscriptions) has none. CPA learns no quota from its traffic, and the console
- * does not ask Google for it: only the Antigravity app's own `fetchAvailableModels` reports it, and
- * the console can only send that through CPA's api-call, whose HTTP client is not the one CPA's
- * Antigravity requests use, so it would not look exactly like the app.
+ * Antigravity (Gemini subscriptions) reports none through CPA. The console reads its quota by running
+ * the official Antigravity CLI's `agy usage --json` (agy.ts), which it stores as `agy-*` signals: the
+ * Gemini models' 5-hour and weekly limits, then each other model group's.
  */
 
 export interface LimitReading {
@@ -135,6 +134,22 @@ export function limitWindows(provider: string, reading: LimitReading | undefined
         used: used / 100,
         resetsAt: resetAt ? resetAt * 1000 : resetAfter !== undefined ? observedAt + resetAfter * 1000 : undefined,
       })
+    }
+  } else if (provider === 'antigravity') {
+    const ids = Object.keys(s)
+      .map((k) => /^agy-(.+)-left$/.exec(k)?.[1])
+      .filter((id): id is string => !!id)
+      .sort((a, b) => (num(s[`agy-${a}-rank`]) ?? 99) - (num(s[`agy-${b}-rank`]) ?? 99))
+    for (const id of ids) {
+      const left = num(s[`agy-${id}-left`])
+      if (left === undefined) continue
+      // An unused bucket resets at the epoch: it has no reset pending.
+      const reset = Date.parse(s[`agy-${id}-reset`] ?? '')
+      const window = s[`agy-${id}-window`]
+      const span = window === '5h' ? '5h' : window === 'weekly' ? 'Weekly' : window || id
+      // The Gemini models' limits share the 5-hour and weekly columns; other groups get their own.
+      const group = (s[`agy-${id}-group`] ?? '').replace(/\s+models$/i, '').trim()
+      add({ id, label: !group || /^gemini/i.test(group) ? span : `${group} · ${span}`, used: 1 - left, resetsAt: reset > 0 ? reset : undefined })
     }
   }
   return out

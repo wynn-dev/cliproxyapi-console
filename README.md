@@ -73,12 +73,21 @@ Gemini subscriptions sign in through CLIProxyAPI's Antigravity provider (**Crede
 their traffic goes out through CLIProxyAPI as the Antigravity app. The console never sends a request to Google itself,
 and offers no Gemini CLI or Gemini API key sign-in for subscriptions.
 
-Antigravity accounts show **no limits**. CLIProxyAPI learns nothing about their quota from their traffic and keeps none,
-and the only way to read it, the Antigravity app's own quota call, could only be sent from the console through
-CLIProxyAPI's generic `api-call`, which would not look exactly like the app. So there are no meters, no reserve and no
-limits added up for these accounts. When a model runs out, CLIProxyAPI cools it down on that account and moves on, as
-long as cooldowns are on (**Settings → Routing → Disable cooldowns** off, the default, with no provider or credential
-turning them off); with cooldowns off it keeps sending to the used-up account.
+Antigravity accounts show their quota when the official Antigravity CLI (`agy`) is installed on the console's machine
+(on `PATH` or in `~/.local/bin`; `CPA_CONSOLE_AGY` names another place). CLIProxyAPI learns nothing about their quota,
+so every 5 minutes the console runs `agy usage --json` for each account, the CLI's own command, and shows its 5-hour and
+weekly limits for Gemini models, and for the other model groups it reports. The console still sends nothing to Google
+itself. agy reports the account it is signed in to, so each account gets an agy home of its own in the console's data
+folder (`agy/`) with a copy of its sign-in, and runs without the system keychain so it never falls back to your own agy
+login. Linux only: on macOS and Windows agy keeps its sign-in in the keychain.
+
+agy may refresh the token in its copy. Should Google ever rotate the refresh token when it does, CLIProxyAPI's own copy
+stops working and the account needs a new sign-in. The copy is only replaced when CLIProxyAPI's sign-in changes, so
+agy refreshes no more often than it would for its own login.
+
+There is no reserve for these accounts and their limits aren't added up. When a model runs out, CLIProxyAPI cools it
+down on that account and moves on, as long as cooldowns are on (**Settings → Routing → Disable cooldowns** off, the
+default, with no provider or credential turning them off); with cooldowns off it keeps sending to the used-up account.
 Signed-out accounts are taken out of rotation like Claude and Codex ones. Smart account order, the run-out forecast and
 API key fallback cover Claude and Codex only.
 

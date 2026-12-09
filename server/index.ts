@@ -4,6 +4,7 @@ import { startAccessLog } from './access-log.ts'
 import { app, ensureInstalledAndStart, setupToken } from './app.ts'
 import { startCacheBreaks } from './insights-cache.ts'
 import { env, paths } from './env.ts'
+import { startAgyQuota } from './agy.ts'
 import { startLimitChecks } from './limit-checks.ts'
 import { startLimitRecorder } from './limits.ts'
 import { shutdown } from './shutdown.ts'
@@ -40,6 +41,7 @@ export async function startServer({ open = false } = {}) {
     startLimitRecorder()
     startAccessLog()
     startLimitChecks()
+    startAgyQuota()
     ensureInstalledAndStart().catch((err) => console.error(`Failed to install CLIProxyAPI: ${err.message}`))
   }).on('error', (err: NodeJS.ErrnoException) => {
     console.error(err.code === 'EADDRINUSE' ? `Port ${env.port} is already in use (is the console already running?). Try --port <port>.` : err.message)

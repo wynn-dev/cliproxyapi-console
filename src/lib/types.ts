@@ -303,6 +303,15 @@ export interface LimitCheck {
   retryAt?: number
 }
 
+/** Antigravity quotas, read by running `agy usage --json` for each account (server/agy.ts). */
+export interface AgyStatus {
+  /** `missing`: agy isn't installed on the console's machine; `unsupported`: not on Linux. */
+  state: 'ready' | 'missing' | 'unsupported'
+  /** How often each account is read (ms). */
+  interval: number
+  accounts: Record<string, { checkedAt: number; okAt?: number; error?: string }>
+}
+
 export interface FableHold {
   /** When the Fable window resets (ms). */
   until: number

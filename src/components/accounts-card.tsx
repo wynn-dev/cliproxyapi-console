@@ -18,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useNow } from '@/hooks/use-now'
 import { turnedOff } from '@/lib/availability'
 import { fmtAgo } from '@/lib/format'
-import { accountReadings, gaugeKey, limitWindows, poolLimits } from '@/lib/limits'
+import { accountReadings, gaugeKey, hiddenByDefault, limitWindows, poolLimits } from '@/lib/limits'
 import { providerLabel } from '@/lib/providers'
 import { queries, useGaugeToggle } from '@/lib/queries'
 import { hasAccountPool, keepsCachesWarm, routingOf, strategyLabel } from '@/lib/routing'
@@ -41,8 +41,9 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
   const checks = useQuery({ ...queries.limitChecks(), enabled: running })
   const config = useQuery({ ...queries.config(), enabled: running })
   const reserve = useQuery({ ...queries.reserve(), enabled: running })
-  const hiddenList = useQuery({ ...queries.gauges(), enabled: running }).data?.hidden
-  const hidden = new Set(hiddenList)
+  const choice = useQuery({ ...queries.gauges(), enabled: running }).data
+  // Hidden by hand, plus those hidden by default (hiddenByDefault) unless shown by hand, added as the accounts' gauges are found.
+  const hidden = new Set(choice?.hidden)
   const files = credentials.data?.files ?? []
   const agy = useQuery({ ...queries.agy(), enabled: running && files.some((c) => c.provider === 'antigravity') })
   // Accounts turned off by hand stay on Credentials; which ones the console turned off is known once the reserve is in.
@@ -76,6 +77,7 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
     const { fresh, kept } = accountWindows(c.provider, reading, older, now)
     for (const w of [...fresh, ...kept]) {
       const key = gaugeKey(c.provider, w.label)
+      if (hiddenByDefault(key) && !choice?.shown.includes(key)) hidden.add(key)
       gauges.set(key, `${providerLabel(c.provider)} ${w.label}`)
       if (!hidden.has(key)) labels.add(w.label)
     }
@@ -94,7 +96,7 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
           <Link to="/credentials" className="inline-flex items-center gap-1 text-[0.8rem] text-link hover:underline">
             Manage <ArrowRightIcon className="size-3.5" />
           </Link>
-          {running && gauges.size > 0 && <GaugePicker gauges={gauges} hidden={hiddenList} />}
+          {running && gauges.size > 0 && <GaugePicker gauges={gauges} hidden={choice && [...hidden]} />}
         </CardAction>
         {config.data && accounts.length > 0 && (
           <p className="pt-3 text-xs leading-relaxed text-muted-foreground @5xl/main:mt-auto @5xl/main:pt-4">

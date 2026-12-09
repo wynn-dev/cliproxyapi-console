@@ -67,6 +67,12 @@ const titleCase = (s: string) => s.replace(/(^|-)([a-z])/g, (_, sep: string, c: 
  */
 export const gaugeKey = (provider: string, label: string) => `${provider}:${label}`
 
+/**
+ * Gauges the Overview starts without until they are shown by hand: Antigravity's model groups other
+ * than Gemini ("Claude and GPT · 5h"), whose columns would sit empty on every other account's row.
+ */
+export const hiddenByDefault = (key: string) => key.startsWith('antigravity:') && key.includes(' · ')
+
 export const hasReading = (r: LimitReading | undefined): r is LimitReading => !!r && Object.keys(r.signals ?? {}).length > 0
 
 export function limitWindows(provider: string, reading: LimitReading | undefined, now: number): LimitWindow[] {

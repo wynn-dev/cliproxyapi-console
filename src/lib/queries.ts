@@ -2,8 +2,14 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/r
 import { toast } from 'sonner'
 import { consoleApi, mgmt } from './api'
 import { fmtWhen } from './format'
-import type { LimitReading } from './limits'
+import { hiddenByDefault, type LimitReading } from './limits'
 import type { AgyStatus, ApiKeyGroup, ConsoleStatus, CredentialsList, LimitChecks, LimitResetKind, OrderStatus, ReleaseInfo, ReserveStatus, UsageFacets, UsageSummary, V8Config } from './types'
+
+/** The Overview's gauge choice: gauges hidden by hand, and gauges hidden by default that were shown by hand. */
+export interface GaugeChoice {
+  hidden: string[]
+  shown: string[]
+}
 
 export const queries = {
   status: () =>
@@ -74,7 +80,7 @@ export const queries = {
   gauges: () =>
     queryOptions({
       queryKey: ['console', 'gauges'],
-      queryFn: () => consoleApi<{ hidden: string[] }>('/gauges'),
+      queryFn: () => consoleApi<GaugeChoice>('/gauges'),
     }),
   providerGroups: (provider: string) =>
     queryOptions({
@@ -130,10 +136,17 @@ export function useGaugeToggle() {
   const mutationKey = ['console', 'gauges', 'toggle']
   return useMutation({
     mutationKey,
-    mutationFn: ({ gauge, shown }: { gauge: string; shown: boolean }) => consoleApi<{ hidden: string[] }>('/gauges', { method: 'PATCH', body: { gauge, shown } }),
+    mutationFn: ({ gauge, shown }: { gauge: string; shown: boolean }) => consoleApi<GaugeChoice>('/gauges', { method: 'PATCH', body: { gauge, shown } }),
     onMutate: async ({ gauge, shown }) => {
       await qc.cancelQueries({ queryKey: key })
-      qc.setQueryData(key, (d: { hidden: string[] } | undefined) => d && { hidden: [...d.hidden.filter((g) => g !== gauge), ...(shown ? [] : [gauge])] })
+      qc.setQueryData(
+        key,
+        (d: GaugeChoice | undefined) =>
+          d && {
+            hidden: [...d.hidden.filter((g) => g !== gauge), ...(shown ? [] : [gauge])],
+            shown: [...d.shown.filter((g) => g !== gauge), ...(shown && hiddenByDefault(gauge) ? [gauge] : [])],
+          },
+      )
     },
     onError: (err) => toast.error('Could not save', { description: err.message }),
     // An answer can arrive before an earlier one, so the list is only read back after the last.

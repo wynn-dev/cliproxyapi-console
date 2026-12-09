@@ -23,6 +23,8 @@ export interface ConsoleState {
   releaseWhenAllHeld?: boolean
   /** Limit gauges the Overview leaves out, by gaugeKey. Display only: the reserve and routing ignore it. */
   hiddenGauges?: string[]
+  /** Gauges hidden by default (hiddenByDefault) that the user chose to show, by gaugeKey. */
+  shownGauges?: string[]
   /** What the user pays for their plans, USD per month, for the share card. */
   planPrice?: number
   /** Upstream API keys the console tracks, by keyId (a hash, so the keys stay in config.yaml only). */

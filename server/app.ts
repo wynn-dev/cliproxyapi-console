@@ -15,6 +15,7 @@ import { insights } from './insights.ts'
 import { limitHistory } from './limit-history.ts'
 import { limitCheckStatus, setLimitChecks, useLimitReset } from './limit-checks.ts'
 import { limitReadings } from './limits.ts'
+import { hiddenByDefault } from './limit-windows.ts'
 import { fableStatus } from './fable.ts'
 import { apiKeyStatus, setBalance, setFallback } from './fallback.ts'
 import { orderStatus, setOrderEnabled, setOwnPriority } from './order.ts'
@@ -244,8 +245,9 @@ app.put('/console/api/limit-checks', async (c) => {
   return c.json(limitCheckStatus())
 })
 
-// Which limit gauges the Overview shows. Display only.
-const gauges = () => ({ hidden: readState().hiddenGauges ?? [] })
+// Which limit gauges the Overview shows: those hidden by hand, and those hidden by default
+// (hiddenByDefault) that were shown by hand. Display only.
+const gauges = () => ({ hidden: readState().hiddenGauges ?? [], shown: readState().shownGauges ?? [] })
 
 app.get('/console/api/gauges', (c) => c.json(gauges()))
 
@@ -256,8 +258,13 @@ app.patch('/console/api/gauges', async (c) => {
   if (typeof gauge !== 'string' || !gauge || gauge.length > 200) return c.json({ error: 'gauge must be a gauge name' }, 400)
   if (typeof shown !== 'boolean') return c.json({ error: 'shown must be true or false' }, 400)
   const hidden = gauges().hidden.filter((g) => g !== gauge)
-  if (!shown && hidden.length >= 200) return c.json({ error: 'Too many hidden gauges' }, 400)
-  updateState({ hiddenGauges: shown ? hidden : [...hidden, gauge] })
+  const shownByHand = gauges().shown.filter((g) => g !== gauge)
+  const byDefault = hiddenByDefault(gauge)
+  if ((!shown && hidden.length >= 200) || (shown && byDefault && shownByHand.length >= 200)) return c.json({ error: 'Too many gauges' }, 400)
+  updateState({
+    hiddenGauges: shown ? hidden : [...hidden, gauge],
+    shownGauges: shown && byDefault ? [...shownByHand, gauge] : shownByHand,
+  })
   return c.json(gauges())
 })
 

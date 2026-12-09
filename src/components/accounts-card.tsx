@@ -69,9 +69,6 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
 
   // Every gauge the accounts have, for the picker: each limit once per provider, in the accounts' order.
   const gauges = new Map<string, string>()
-  // One column per limit shown: each account's meters (its newest reading, and model-scoped limits
-  // kept from an older one) and the pools added up from them.
-  const labels = new Set<string>()
   for (const c of accounts) {
     const { reading, older } = accountReadings(c.quota, stored.data?.[c.name])
     const { fresh, kept } = accountWindows(c.provider, reading, older, now)
@@ -79,13 +76,11 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
       const key = gaugeKey(c.provider, w.label)
       if (hiddenByDefault(key) && !choice?.shown.includes(key)) hidden.add(key)
       gauges.set(key, `${providerLabel(c.provider)} ${w.label}`)
-      if (!hidden.has(key)) labels.add(w.label)
     }
   }
   const shownPools = pools.filter((p) => !hidden.has(gaugeKey(p.provider, p.label)))
-  for (const p of shownPools) labels.add(p.label)
-  const columns = [...COLUMN_ORDER.filter((l) => labels.has(l)), ...[...labels].filter((l) => !COLUMN_ORDER.includes(l))]
-  const grid = { '--cols': Math.max(columns.length, 1) } as React.CSSProperties
+  // Every Claude account has a Fable limit: once one shows it, those that never reported it say so.
+  const fableShown = gauges.has('claude:Fable') && !hidden.has('claude:Fable')
 
   return (
     <Card>
@@ -133,37 +128,28 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
             </Link>
           </Empty>
         ) : (
-          <div style={grid}>
-            <div className={cn(ROW_GRID, 'border-b pb-2 text-xs text-muted-foreground max-md:hidden')}>
-              <span>Account</span>
-              {columns.map((l) => (
-                <span key={l}>{COLUMN_LABEL[l] ?? l}</span>
-              ))}
-            </div>
+          <div>
             {shownPools.length > 0 && (
-              <ul className="border-b py-1.5">
+              <ul className="border-b pb-2.5">
                 {[...new Set(shownPools.map((p) => p.provider))].map((provider) => {
                   const own = shownPools.filter((p) => p.provider === provider)
                   return (
-                    <li key={provider} className={cn(ROW_GRID, 'py-2')}>
+                    <li key={provider} className={cn(ROW_GRID, 'py-1')}>
                       <div className="min-w-0 text-[0.84rem]">
                         <span className="font-medium">All {providerLabel(provider)}</span>
                         <span className="text-muted-foreground"> · {own[0]!.accounts} accounts</span>
                       </div>
-                      {columns.map((l) => {
-                        const p = own.find((x) => x.label === l)
-                        return p ? (
-                          <PoolMeter key={l} pool={p} reserve={reserve.data?.limits[p.label === 'Fable' ? 'fable' : 'weekly']} now={now} inline />
-                        ) : (
-                          <span key={l} aria-hidden className="max-md:hidden" />
-                        )
-                      })}
+                      <div className="min-w-0 space-y-1.5">
+                        {own.map((p) => (
+                          <PoolMeter key={p.label} pool={p} reserve={reserve.data?.limits[p.label === 'Fable' ? 'fable' : 'weekly']} now={now} line />
+                        ))}
+                      </div>
                     </li>
                   )
                 })}
               </ul>
             )}
-            <ul className="pt-1.5">
+            <ul className={cn(shownPools.length > 0 && 'pt-1.5')}>
               {accounts.map((c) => (
                 <AccountRow
                   key={c.id}
@@ -172,7 +158,7 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
                   check={c.provider === 'antigravity' ? agyCheck(agy.data, c.name) : checks.data?.enabled ? checks.data.accounts[c.name] : undefined}
                   reserve={reserve.data}
                   hidden={hidden}
-                  columns={columns}
+                  expected={c.provider === 'claude' && fableShown ? ['Fable'] : undefined}
                   now={now}
                   onOpen={() => setOpen(c.name)}
                 />
@@ -193,10 +179,11 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
   )
 }
 
-const COLUMN_ORDER = ['5h', 'Weekly', 'Fable']
-const COLUMN_LABEL: Record<string, string> = { '5h': '5-hour' }
-/** Account, then one cell per limit column; on phones each meter gets its own line. */
-const ROW_GRID = 'grid items-center gap-x-6 gap-y-1.5 md:grid-cols-[minmax(0,13rem)_repeat(var(--cols),minmax(0,1fr))]'
+/**
+ * The account, then its own limits one per line: no column per limit, which providers don't share
+ * (Antigravity's model groups, Claude's Fable), so nothing sits empty. On phones the lines go under the account.
+ */
+const ROW_GRID = 'grid items-start gap-x-8 gap-y-2 md:grid-cols-[minmax(0,17rem)_minmax(0,36rem)]'
 
 /**
  * An Antigravity account's last read through agy, as a limit check. Without a reading the meters
@@ -217,7 +204,7 @@ function AccountRow({
   check,
   reserve,
   hidden,
-  columns,
+  expected,
   now,
   onOpen,
 }: {
@@ -228,7 +215,8 @@ function AccountRow({
   reserve?: ReserveStatus
   /** Gauges the user left out of the Overview, by gaugeKey. */
   hidden: ReadonlySet<string>
-  columns: string[]
+  /** Limits to say "Not reported" for when the account has none (AccountMeters). */
+  expected?: string[]
   now: number
   onOpen: () => void
 }) {
@@ -291,7 +279,7 @@ function AccountRow({
           )}
         </div>
       </div>
-      <AccountMeters account={c} reading={reading} older={older} checkedAt={check?.okAt} reserve={reserve} now={now} hidden={hidden} columns={columns} />
+      <AccountMeters account={c} reading={reading} older={older} checkedAt={check?.okAt} reserve={reserve} now={now} hidden={hidden} expected={expected} lines />
     </li>
   )
 }

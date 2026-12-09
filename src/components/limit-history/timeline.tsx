@@ -5,11 +5,11 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useNow } from '@/hooks/use-now'
 import { fmtAbout, fmtAt } from '@/lib/insights'
-import { leftAt, projectedAt, projectionEnd, type LimitSeries, type Point } from '@/lib/limit-series'
+import { chartTabs, leftAt, projectedAt, projectionEnd, type LimitSeries, type Point } from '@/lib/limit-series'
 import { cn } from '@/lib/utils'
 import { onShowLimitChart } from './link'
 import { Grid, NowLine, Plot, ReserveLine, TimeAxis, type Scales } from './plot'
-import { useLimitSeries } from './use-series'
+import { blankGauge, useLimitSeries } from './use-series'
 
 /** Account colors, in a fixed order by the account's place among its provider's (checked apart for color blindness, light and dark). */
 const ACCOUNT_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-7)', 'var(--chart-5)', 'var(--chart-4)']
@@ -47,9 +47,8 @@ export function LimitTimeline() {
     [],
   )
 
-  // A tab per limit with a running window, and the one a link asked for even if every account's reset since.
-  const tabs = gauges.filter((x) => x.key === pick || x.series.some((s) => s.current))
-  const g = tabs.find((x) => x.key === pick) ?? tabs[0]
+  // A tab per limit with a running window, and the one a link asked for even if it has none.
+  const { tabs, shown: g } = chartTabs(gauges, pick, blankGauge)
   const color = (s: LimitSeries) => accountColor(accountIndex(s.name))
   const shown = g ? g.series.filter((s) => s.current && !off.includes(s.key)) : []
   // From the earliest window's start to the latest reset, and at least an hour either side of now.
@@ -94,7 +93,7 @@ export function LimitTimeline() {
             </div>
             {!g.series.some((x) => x.current) ? (
               <p className="grid place-items-center text-sm text-muted-foreground" style={{ height: mobile ? 190 : 230 }}>
-                No window running: every account is full since its reset.
+                {g.series.length ? 'No window running: every account is full since its reset.' : 'No readings yet: they build up as this limit is used.'}
               </p>
             ) : (
               <Plot
@@ -134,7 +133,7 @@ export function LimitTimeline() {
                 )}
               </Plot>
             )}
-            <ul className="divide-y border-t">
+            <ul className={cn('divide-y', g.series.length > 0 && 'border-t')}>
               {g.series.map((x) => {
                 const o = outcome(x, now)
                 const hidden = off.includes(x.key)

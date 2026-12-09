@@ -21,6 +21,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+          # It would need pnpm before it is installed; node_modules is cached below instead.
+          package-manager-cache: false
       # node_modules itself, so a PR that leaves dependencies alone installs nothing (and needs no pnpm).
       - id: deps
         uses: actions/cache@v4
@@ -38,3 +40,7 @@ jobs:
         run: npm run lint
       - if: github.event_name == 'pull_request'
         run: npm test
+      # The SPA bundle: what tsc and oxlint can't see (CSS imports, assets). The server's emit is
+      # checked by typecheck's `tsc -p tsconfig.server.json`.
+      - if: github.event_name == 'pull_request'
+        run: npx vite build

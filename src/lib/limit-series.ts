@@ -68,6 +68,10 @@ const IDLE_GAP_MS = 30 * 60_000
 const SETTLE_SHARE = 1 / 7
 /** ...unless this much of the limit is already used. */
 const SETTLE_USED = 0.25
+/** Past half the limit used, the last day's pace warns too: a surge late in the window. */
+const SURGE_USED = 0.5
+/** A run-out closer to the reset than this share of the window (7 hours of a week) reads as lasting. */
+const MARGIN_SHARE = 1 / 24
 
 const leftOf = (s: LimitSample) => (s.status === 'exhausted' ? 0 : 1 - Math.min(1, Math.max(0, s.used ?? 0)))
 
@@ -120,7 +124,9 @@ function toWindows(samples: LimitSample[], span: number, from: number): Window[]
 /**
  * The pace so far: share used since the window started over the time since, projected to the reset.
  * A burst moves it a little and a pause slows it, so it doesn't swing within a day. Until a seventh
- * of the window has passed, or a quarter of the limit is used, it is too early to tell.
+ * of the window has passed, or a quarter of the limit is used, it is too early to tell. Past half
+ * used, the last day's pace warns too, if it is faster. A run-out only a few hours before the reset
+ * (a 24th of the window) reads as lasting, so an account used right at its budget doesn't flip.
  */
 function project(w: Window, now: number, span: number): Projection {
   const left = w.points[w.points.length - 1].left
@@ -136,8 +142,23 @@ function project(w: Window, now: number, span: number): Projection {
   if (left <= 0) return { perHour, runsOutAt: w.points.find((p) => p.left <= 0)?.t }
   if (perHour <= 0) return { perHour: 0, leftAtReset: left }
   if (elapsed < span * SETTLE_SHARE && used < SETTLE_USED) return { perHour, tooEarly: true }
-  const runsOutAt = now + (left / perHour) * 3_600_000
-  return runsOutAt < w.resetsAt ? { perHour, runsOutAt } : { perHour, leftAtReset: left - perHour * ((w.resetsAt - now) / 3_600_000) }
+  const recent = used >= SURGE_USED ? lastDayPace(w, now, elapsed) : 0
+  const pace = Math.max(perHour, recent)
+  const runsOutAt = now + (left / pace) * 3_600_000
+  if (runsOutAt < w.resetsAt - span * MARGIN_SHARE) return { perHour: pace, runsOutAt }
+  return { perHour, leftAtReset: Math.max(0, left - perHour * ((w.resetsAt - now) / 3_600_000)) }
+}
+
+/** Share used per hour over the last day (all of the window, if it is younger). */
+function lastDayPace(w: Window, now: number, elapsed: number) {
+  const lookback = Math.min(elapsed, DAY)
+  let used = 0
+  let prev: number | undefined
+  for (const p of w.points) {
+    if (p.t >= now - lookback && prev !== undefined) used += Math.max(0, prev - p.left)
+    prev = p.left
+  }
+  return used / (lookback / 3_600_000)
 }
 
 /**
@@ -204,4 +225,15 @@ export function leftAt(pts: Point[], t: number) {
     v = p.left
   }
   return v
+}
+
+/**
+ * The chart's tabs: every limit with a running window, and the one asked for (a gaugeKey) even when
+ * its windows all reset since, or it has no readings at all (`blank` makes its empty tab). Shown:
+ * the one asked for, else the first.
+ */
+export function chartTabs<G extends { key: string; series: { current?: unknown }[] }>(gauges: G[], pick: string | undefined, blank: (key: string) => G) {
+  const tabs = gauges.filter((g) => g.key === pick || g.series.some((s) => s.current))
+  if (pick && !tabs.some((g) => g.key === pick)) tabs.push(blank(pick))
+  return { tabs, shown: tabs.find((g) => g.key === pick) ?? tabs[0] }
 }

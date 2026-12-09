@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { leftAt, limitSeries, projectedAt, projectionEnd, windowSpan, type LimitSample } from '../src/lib/limit-series.ts'
+import { chartTabs, leftAt, limitSeries, projectedAt, projectionEnd, windowSpan, type LimitSample } from '../src/lib/limit-series.ts'
 
 const H = 3_600_000
 const DAY = 24 * H
@@ -99,7 +99,7 @@ const verdict = (s: ReturnType<typeof one>) => {
 describe('projection', () => {
   test('runs out before the reset at the pace so far this window', () => {
     // 75% used in the 120h since the window started: 0.625% an hour, so 25% left lasts 40h, before the reset in 48h.
-    const s = one(weekly([[-100, 0.3], [-1, 0.75]]))
+    const s = one(weekly([[-100, 0.6], [-1, 0.75]]))
     assert.ok(Math.abs(s.projection!.perHour - 0.75 / 120) < 1e-12)
     assert.ok(Math.abs(s.projection!.runsOutAt! - (now + 40 * H)) < 1000)
     assert.equal(verdict(s), 'runs out')
@@ -182,5 +182,51 @@ describe('projection', () => {
     }
     // 40% in four days lasts the week; the last day's pace alone said "runs out", then "lasts", then "idle".
     assert.deepEqual([...seen], ['lasts'])
+  })
+  test('a surge late in the window warns while there is still time, not an hour before', () => {
+    // 5% on day one, then 10% an hour from day six: the pace so far alone read "Lasts · ~6% left" at 85% used.
+    const week = (h: number) => {
+      const s0 = now - h * H
+      const row = (t: number, used: number): LimitSample => ({ name: 'a.json', window: '7d', label: 'Weekly', ts: t, used, resetsAt: s0 + 7 * DAY, status: 'ok' })
+      const rows = [row(s0 + 20 * H, 0.05)]
+      for (let k = 145; k <= h; k++) rows.push(row(s0 + k * H - 60_000, 0.05 + (k - 144) * 0.1))
+      return verdict(limitSeries(rows, providers, now, now - 8 * DAY)[0])
+    }
+    assert.equal(week(151), 'runs out') // 75% used, out in about 2.5h
+    assert.equal(week(152), 'runs out') // 85% used
+  })
+
+  test('a run-out only a few hours before the reset reads as lasting', () => {
+    // 73% in 120h: out in about 44h, under four hours before the reset in 48h.
+    const s = one(weekly([[-30, 0.65], [-1, 0.73]]))
+    assert.equal(verdict(s), 'lasts')
+    assert.equal(s.projection!.leftAtReset, 0)
+    assert.equal(projectionEnd(s)!.t, reset)
+    // 76%: out about 10h before the reset, which still warns.
+    assert.equal(verdict(one(weekly([[-30, 0.65], [-1, 0.76]]))), 'runs out')
+  })
+})
+
+describe('chartTabs', () => {
+  const gauge = (key: string, running: boolean) => ({ key, series: [{ current: running ? {} : undefined }] })
+  const blank = (key: string) => ({ key, series: [] })
+  const weeklyTab = gauge('claude:Weekly', true)
+
+  test('a tab per limit with a running window, the first shown unless one is asked for', () => {
+    const { tabs, shown } = chartTabs([weeklyTab, gauge('claude:5h', false)], undefined, blank)
+    assert.deepEqual(tabs.map((t) => t.key), ['claude:Weekly'])
+    assert.equal(shown, weeklyTab)
+  })
+
+  test('a limit asked for whose windows all reset since keeps its tab', () => {
+    const fiveHour = gauge('claude:5h', false)
+    assert.equal(chartTabs([weeklyTab, fiveHour], 'claude:5h', blank).shown, fiveHour)
+  })
+
+  test('a limit asked for with no readings at all opens its own empty tab, not the first', () => {
+    const { tabs, shown } = chartTabs([weeklyTab], 'antigravity:5h', blank)
+    assert.equal(shown?.key, 'antigravity:5h')
+    assert.equal(shown?.series.length, 0)
+    assert.deepEqual(tabs.map((t) => t.key), ['claude:Weekly', 'antigravity:5h'])
   })
 })

@@ -30,6 +30,16 @@ export interface Gauge {
   series: LimitSeries[]
 }
 
+const gaugeTitle = (provider: string, label: string) => `${providerLabel(provider)} ${label.replace(/(^| · )5h$/, '$15-hour')}`
+
+/** The empty tab for a limit with no readings, from its gaugeKey (`provider:label`). */
+export function blankGauge(key: string): Gauge {
+  const i = key.indexOf(':')
+  const provider = key.slice(0, i)
+  const label = key.slice(i + 1)
+  return { key, provider, label, title: gaugeTitle(provider, label), series: [] }
+}
+
 /** History of every visible limit, by gauge (one provider's limit), in the Overview's order. */
 export function useLimitSeries(now: number) {
   const credentials = useQuery(queries.credentials())
@@ -56,7 +66,7 @@ export function useLimitSeries(now: number) {
   for (const s of [...all].sort((a, b) => rank(a.provider) - rank(b.provider) || labelRank(a.label) - labelRank(b.label) || order.get(a.name)! - order.get(b.name)!)) {
     const key = gaugeKey(s.provider, s.label)
     if (hidden(key)) continue
-    const g = gauges.get(key) ?? { key, provider: s.provider, label: s.label, title: `${providerLabel(s.provider)} ${s.label.replace(/(^| · )5h$/, '$15-hour')}`, series: [] }
+    const g = gauges.get(key) ?? { key, provider: s.provider, label: s.label, title: gaugeTitle(s.provider, s.label), series: [] }
     g.series.push(s)
     gauges.set(key, g)
   }

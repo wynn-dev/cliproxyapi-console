@@ -11,7 +11,7 @@ import { useMemo, useState } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { fmtCompact, fmtMs, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
+import { fmtCompact, fmtMs, fmtNumber, fmtPercent, fmtSuccessRate, fmtUsd } from '@/lib/format'
 import { providerLabel } from '@/lib/providers'
 import type { UsageMetrics, UsageSummary } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -116,7 +116,7 @@ function BreakdownTable({
         header: 'Success',
         cell: ({ row: { original: r } }) => (
           <div className="tabular">
-            {fmtPercent(r.requests ? 1 - r.failed / r.requests : null)}
+            {fmtSuccessRate(r.requests, r.failed)}
             {r.failed > 0 && (
               <div className="text-xs text-muted-foreground">
                 {fmtNumber(r.failed)} failed{r.turnedAway > 0 && ` (${fmtNumber(r.turnedAway)} turned away)`}

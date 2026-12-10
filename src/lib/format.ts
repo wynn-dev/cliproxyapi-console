@@ -11,6 +11,31 @@ export function fmtPercent(n: number | null | undefined, digits = 1) {
   return `${(n * 100).toFixed(digits)}%`
 }
 
+/**
+ * Success rate from total and failed counts. Never rounds up to 100.0% while any request failed,
+ * or down to 0.0% while any succeeded.
+ */
+export function fmtSuccessRate(requests: number | null | undefined, failed: number | null | undefined, digits = 1) {
+  if (!requests || Number.isNaN(requests)) return '—'
+  const f = Math.max(0, failed ?? 0)
+  if (f === 0) return fmtPercent(1, digits)
+  if (f >= requests) return fmtPercent(0, digits)
+  const scale = 10 ** digits
+  const pct = ((requests - f) / requests) * 100
+  const clamped = Math.min(100 * scale - 1, Math.max(1, Math.round(pct * scale))) / scale
+  return `${clamped.toFixed(digits)}%`
+}
+
+/**
+ * Token breakdown under a total: cached is a subset of input, so show it inside input rather than
+ * as a third peer term that looks additive.
+ */
+export function fmtTokenBreakdown(t: { input: number; output: number; cached: number; total: number } | null | undefined) {
+  if (!t?.total) return undefined
+  const input = t.cached > 0 ? `${fmtCompact(t.input)} in (${fmtCompact(t.cached)} cached)` : `${fmtCompact(t.input)} in`
+  return `${input} · ${fmtCompact(t.output)} out`
+}
+
 export function fmtMs(ms: number | null | undefined) {
   if (ms == null || Number.isNaN(ms)) return '—'
   if (ms < 1000) return `${Math.round(ms)} ms`

@@ -411,9 +411,12 @@ function serviceCommand() {
   return inBinary ? [binaryCommand(), 'service', 'install', ...options()].join(' ') : updateCommand(true)
 }
 
+/** How long a check for the newest console build is reused; `?force=1` checks again at once. */
+const CONSOLE_LATEST_TTL = 5 * 60_000
+
 /** Newest console build: the rolling edge release on GitHub. */
 app.get('/console/api/console/latest', async (c) => {
-  if (!consoleLatest || Date.now() - consoleLatest.at > 30 * 60_000) {
+  if (c.req.query('force') === '1' || !consoleLatest || Date.now() - consoleLatest.at > CONSOLE_LATEST_TTL) {
     try {
       consoleLatest = { at: Date.now(), version: await latestEdge() }
     } catch (err) {

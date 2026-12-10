@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ActivityIcon, ArrowUpCircleIcon, HistoryIcon } from 'lucide-react'
+import { ActivityIcon, ArrowUpCircleIcon, HistoryIcon, RefreshCwIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { CopyButton } from '@/components/common'
 import { confirm } from '@/components/confirm'
@@ -50,11 +50,10 @@ export function ConsoleVersion({ version }: { version?: string }) {
   const { data } = useQuery({
     queryKey: ['console', 'latest'],
     queryFn: () => consoleApi<ConsoleLatest>('/console/latest'),
-    staleTime: 30 * 60_000,
+    staleTime: 5 * 60_000,
     retry: false,
   })
   const outdated = data && build(data.latest) > build(data.current)
-  const canRollBack = data?.canUpdate && data.previous
 
   const label = (
     <span className="flex items-center gap-2 px-2 py-1 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
@@ -62,7 +61,7 @@ export function ConsoleVersion({ version }: { version?: string }) {
       Console {version ?? ''}
     </span>
   )
-  if (!outdated && !canRollBack) return label
+  if (!data) return label
 
   return (
     <Dialog>
@@ -81,26 +80,81 @@ export function ConsoleVersion({ version }: { version?: string }) {
         {data.canUpdate ? (
           <SelfUpdateDialog data={data} outdated={!!outdated} />
         ) : (
-          <>
-            <DialogHeader>
-              <DialogTitle>Update CPA Console</DialogTitle>
-              <DialogDescription>
-                You're on {data.current}; the latest build is {data.latest}.{' '}
-                {data.service
-                  ? 'Run this on the server. It installs the latest build and reinstalls the service with it, keeping your data and CLIProxyAPI settings.'
-                  : 'Stop the console, then run this on the server. It installs the latest build and starts it.'}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="relative">
-              <pre className="overflow-x-auto rounded-lg border bg-muted/40 p-3 pr-10 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
-                {data.command}
-              </pre>
-              <CopyButton value={data.command} className="absolute top-1.5 right-1.5" />
-            </div>
-          </>
+          <CommandUpdateDialog data={data} outdated={!!outdated} />
         )}
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * Checks GitHub for the newest build now, past the server's and this page's caches, and shows the answer everywhere the
+ * latest version is read. Runs once by itself when the dialog opens with nothing to install, so a build published since
+ * the last check shows at once.
+ */
+function useUpdateCheck(auto: boolean) {
+  const qc = useQueryClient()
+  const check = useMutation({
+    mutationFn: () => consoleApi<ConsoleLatest>('/console/latest?force=1'),
+    onSuccess: (next) => qc.setQueryData(['console', 'latest'], next),
+  })
+  // Only when the dialog opens: a check that finds an update must not start another.
+  const [autoAtOpen] = useState(auto)
+  const { mutate } = check
+  useEffect(() => {
+    if (autoAtOpen) mutate()
+  }, [autoAtOpen, mutate])
+  return check
+}
+
+/** Check for updates, with the check's error under the dialog's actions. */
+function CheckButton({ check, disabled }: { check: ReturnType<typeof useUpdateCheck>; disabled?: boolean }) {
+  return (
+    <Button variant="outline" size="sm" disabled={disabled || check.isPending} onClick={() => check.mutate()}>
+      {check.isPending ? <Spinner /> : <RefreshCwIcon />}
+      {check.isPending ? 'Checking…' : 'Check for updates'}
+    </Button>
+  )
+}
+
+function CheckError({ check }: { check: ReturnType<typeof useUpdateCheck> }) {
+  if (!check.error || check.isPending) return null
+  return <p className="text-xs break-words text-destructive">{check.error.message}</p>
+}
+
+/** The command that updates a console the UI can't update by itself, or that it's on the latest build. */
+function CommandUpdateDialog({ data, outdated }: { data: ConsoleLatest; outdated: boolean }) {
+  const check = useUpdateCheck(!outdated)
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Update CPA Console</DialogTitle>
+        <DialogDescription>
+          {outdated ? (
+            <>
+              You're on {data.current}; the latest build is {data.latest}.{' '}
+              {data.service
+                ? 'Run this on the server. It installs the latest build and reinstalls the service with it, keeping your data and CLIProxyAPI settings.'
+                : 'Stop the console, then run this on the server. It installs the latest build and starts it.'}
+            </>
+          ) : (
+            <>You're on the latest build, {data.current}.</>
+          )}
+        </DialogDescription>
+      </DialogHeader>
+      {outdated && (
+        <div className="relative">
+          <pre className="overflow-x-auto rounded-lg border bg-muted/40 p-3 pr-10 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
+            {data.command}
+          </pre>
+          <CopyButton value={data.command} className="absolute top-1.5 right-1.5" />
+        </div>
+      )}
+      <CheckError check={check} />
+      <div className="flex justify-end">
+        <CheckButton check={check} />
+      </div>
+    </>
   )
 }
 
@@ -113,6 +167,7 @@ function SelfUpdateDialog({ data, outdated }: { data: ConsoleLatest; outdated: b
   const [opened] = useState(Date.now)
   // Started here, or already running when the dialog opened.
   const [watching, setWatching] = useState(data.progress?.phase === 'installing' || data.progress?.phase === 'verifying')
+  const check = useUpdateCheck(!outdated && !data.progress)
 
   const progress = useQuery({
     queryKey: ['console', 'update'],
@@ -181,7 +236,9 @@ function SelfUpdateDialog({ data, outdated }: { data: ConsoleLatest; outdated: b
           </AlertDescription>
         </Alert>
       )}
+      <CheckError check={check} />
       <div className="flex flex-wrap justify-end gap-2">
+        <CheckButton check={check} disabled={busy} />
         {data.previous && (
           <Button
             variant="outline"

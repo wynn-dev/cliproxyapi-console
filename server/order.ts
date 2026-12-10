@@ -18,6 +18,8 @@ import { db } from './usage.ts'
  */
 
 const PROVIDERS = ['claude', 'codex']
+/** Whether smart order sets the priority of `provider`'s accounts (when it is active). */
+export const orderManages = (provider: string) => PROVIDERS.includes(provider)
 /** Points above the reserve at which a window stops its account taking new conversations, and must be back above to release it. */
 const HOLD_MARGIN = 3
 const RELEASE_MARGIN = 5

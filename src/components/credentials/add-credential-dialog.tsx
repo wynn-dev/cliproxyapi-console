@@ -89,6 +89,8 @@ interface Flow {
   provider: Provider
   state: string
   url: string
+  /** Why the console can't follow this sign-in again, so it can't put the account back. */
+  watchError?: string
 }
 
 type Outcome = { ok: true } | { ok: false; error: string }
@@ -128,10 +130,16 @@ function OAuthPanel({ onDone, account }: { onDone: () => void; account?: Credent
     mutationFn: async (p: Provider) => {
       const r = await mgmt<AuthUrlResponse>('/oauth/auth-url', { query: { provider: p.id, is_webui: true } })
       // The console follows the session itself, so the account goes back into rotation even if this closes.
-      if (account) await consoleApi('/sign-in', { body: { state: r.state, provider: p.id, name: account.name } }).catch(() => {})
-      return r
+      // The sign-in still works without it; the outcome then says why the account wasn't checked.
+      const watchError = account
+        ? await consoleApi('/sign-in', { body: { state: r.state, provider: p.id, name: account.name } }).then(
+            () => undefined,
+            (e: Error) => e.message,
+          )
+        : undefined
+      return { ...r, watchError }
     },
-    onSuccess: (r, p) => setFlow({ provider: p, state: r.state, url: r.url }),
+    onSuccess: (r, p) => setFlow({ provider: p, state: r.state, url: r.url, watchError: r.watchError }),
   })
   const provider = OAUTH_PROVIDERS.find((p) => p.id === account?.provider)
   useEffect(() => {
@@ -151,7 +159,7 @@ function OAuthPanel({ onDone, account }: { onDone: () => void; account?: Credent
     gcTime: 0,
   })
   const s = status.data
-  const outcome: Outcome | null = !s || s.status === 'wait' ? null : s.status === 'ok' ? { ok: true } : { ok: false, error: s.error || 'Sign-in failed' }
+  const outcome: Outcome | null = !s || s.status === 'wait' ? null : s.status === 'ok' ? { ok: true } : { ok: false, error: s.error || "CLIProxyAPI didn't say why." }
 
   // Cancel a pending session when the dialog closes or the user backs out.
   const pending = useRef<string | null>(null)
@@ -166,10 +174,10 @@ function OAuthPanel({ onDone, account }: { onDone: () => void; account?: Credent
     queryKey: ['sign-in', flow?.state],
     queryFn: () =>
       consoleApi<SignInResult>('/sign-in', { query: { state: flow!.state } }).catch((e: Error): SignInResult => ({ status: 'error', error: e.message })),
-    enabled: succeeded && !!account,
+    enabled: succeeded && !!account && !flow?.watchError,
     refetchInterval: (q) => (!q.state.data || q.state.data.status === 'wait' ? 1000 : false),
     gcTime: 0,
-  }).data
+  }).data ?? (flow?.watchError ? { status: 'error', error: flow.watchError } : undefined)
   const settled = succeeded && (!account || (!!result && result.status !== 'wait'))
   const again = account && settled ? againOutcome(account, result!) : undefined
   useEffect(() => {
@@ -307,8 +315,8 @@ function BrowserFlow({ flow, onSubmitted }: { flow: Flow; onSubmitted: () => voi
   return (
     <ol className="space-y-4 text-sm">
       <Step n={1} title="Open the sign-in page">
-        <div className="flex gap-2">
-          <Button size="sm" onClick={() => window.open(flow.url, '_blank', 'noopener')}>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button size="sm" className="self-start sm:self-auto" onClick={() => window.open(flow.url, '_blank', 'noopener')}>
             <ExternalLinkIcon />
             Open sign-in page
           </Button>

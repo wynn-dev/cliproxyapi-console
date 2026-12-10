@@ -2,7 +2,7 @@ import { type PoolAccount, availability } from './availability.ts'
 import { excludedModels, fableAdded } from './fable.ts'
 import type { ListedCredential } from './limits.ts'
 import { credentialFile, management, patchCredential } from './management.ts'
-import { orderStatus } from './order.ts'
+import { orderManages, orderStatus } from './order.ts'
 import { removeRow, rows, saveRow, setDisabled } from './reserve.ts'
 import { db } from './usage.ts'
 
@@ -25,7 +25,8 @@ import { db } from './usage.ts'
  * after it began.
  */
 
-const PROVIDERS = new Set(['claude', 'codex', 'antigravity'])
+/** Providers whose accounts the console checks and can sign in again. */
+export const SIGN_IN_PROVIDERS = new Set(['claude', 'codex', 'antigravity'])
 /** Usage-record failures must span this long, and the last must be this recent, to warn. */
 const MIN_SPAN = 5 * 60_000
 const RECENT = 35 * 60_000
@@ -163,7 +164,7 @@ export async function applySignIn(files: ListedCredential[], now = Date.now()) {
   for (const [name, at] of trippedAt) if (now - at > RECENT) trippedAt.delete(name)
 
   for (const f of files) {
-    if (!f.provider || !PROVIDERS.has(f.provider)) continue
+    if (!f.provider || !SIGN_IN_PROVIDERS.has(f.provider)) continue
     const row = tracked.get(f.name)
     try {
       if (row?.reason === 'signed-out') {
@@ -354,10 +355,10 @@ async function finish(s: Session): Promise<Outcome> {
 
   // CPA keeps the old file's fields through a new sign-in; this only fills in what it lost, never
   // what changed during the login.
-  const ordered = orderStatus().active
+  const ordered = orderStatus().active && orderManages(s.provider)
   const restored: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(s.fields)) {
-    // Smart order owns the file's priority.
+    // Smart order owns the file's priority (Claude and Codex only).
     if (k === 'priority' && ordered) continue
     if (k === 'excluded_models') {
       // Only the user's own entries; what the console excludes now (Fable) stays as it is.
@@ -371,16 +372,21 @@ async function finish(s: Session): Promise<Outcome> {
   }
   if (Object.keys(restored).length) await patchCredential(s.name, restored)
 
+  // A fresh start whether or not the console held it: failures from before the sign-in no longer
+  // count, and a warning it kept in rotation with ("May be signed out") goes.
+  setFloor.run(s.name, Date.now())
+  warnings.delete(s.name)
+  trippedAt.delete(s.name)
+  persisting.delete(s.name)
   // Checked again now: an account enabled or changed by hand during the login is left alone.
   const row = rows().get(s.name)
   const enabled = row?.reason === 'signed-out'
   if (enabled) {
     removeRow(s.name)
-    setFloor.run(s.name, Date.now())
     // CPA keeps the old file's disabled flag through a new sign-in.
     if (f.disabled) await setDisabled(s.name, false, ': signed in again', 'Sign-in check')
-    if (f.auth_index) await management('/routing/cooldown/reset', { method: 'POST', body: { auth_index: f.auth_index } })
   }
+  if (f.auth_index) await management('/routing/cooldown/reset', { method: 'POST', body: { auth_index: f.auth_index } })
   console.log(`Sign-in check: ${s.name} signed in again${Object.keys(restored).length ? `; restored ${Object.keys(restored).join(', ')}` : ''}`)
   return { name: s.name, signedIn: true, restored: Object.keys(restored), enabled, other: [] }
 }

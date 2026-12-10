@@ -25,7 +25,7 @@ import { repointService } from './service.ts'
 import { share, snapshot } from './share.ts'
 import { shutdown } from './shutdown.ts'
 import { serveSpa } from './spa.ts'
-import { signInResult, signInWarnings, watchSignIn } from './sign-in.ts'
+import { SIGN_IN_PROVIDERS, signInResult, signInWarnings, watchSignIn } from './sign-in.ts'
 import { readState, updateState } from './state.ts'
 import { supervisor } from './supervisor.ts'
 import { networkAddresses } from './urls.ts'
@@ -314,7 +314,7 @@ app.put('/console/api/reserve', async (c) => {
 app.post('/console/api/sign-in', async (c) => {
   const body = await c.req.json<{ state?: unknown; provider?: unknown; name?: unknown }>().catch(() => ({}) as Record<string, unknown>)
   if (typeof body.state !== 'string' || !/^[\w.-]{1,128}$/.test(body.state)) return c.json({ error: 'Invalid state' }, 400)
-  if (body.provider !== 'claude' && body.provider !== 'codex') return c.json({ error: 'Unknown provider' }, 400)
+  if (typeof body.provider !== 'string' || !SIGN_IN_PROVIDERS.has(body.provider)) return c.json({ error: 'Unknown provider' }, 400)
   if (typeof body.name !== 'string' || !body.name) return c.json({ error: 'Invalid name' }, 400)
   try {
     return c.json(await watchSignIn(body.state, body.provider, body.name), 202)

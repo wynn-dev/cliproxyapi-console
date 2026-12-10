@@ -25,7 +25,8 @@ import { db } from './usage.ts'
  * after it began.
  */
 
-const PROVIDERS = new Set(['claude', 'codex', 'antigravity'])
+/** Providers whose accounts the console checks and can sign in again. */
+export const SIGN_IN_PROVIDERS = new Set(['claude', 'codex', 'antigravity'])
 /** Usage-record failures must span this long, and the last must be this recent, to warn. */
 const MIN_SPAN = 5 * 60_000
 const RECENT = 35 * 60_000
@@ -163,7 +164,7 @@ export async function applySignIn(files: ListedCredential[], now = Date.now()) {
   for (const [name, at] of trippedAt) if (now - at > RECENT) trippedAt.delete(name)
 
   for (const f of files) {
-    if (!f.provider || !PROVIDERS.has(f.provider)) continue
+    if (!f.provider || !SIGN_IN_PROVIDERS.has(f.provider)) continue
     const row = tracked.get(f.name)
     try {
       if (row?.reason === 'signed-out') {

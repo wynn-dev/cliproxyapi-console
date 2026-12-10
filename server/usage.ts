@@ -521,6 +521,17 @@ if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_v
   `)
 }
 
+// Version 3: LONG_CONTEXT_STEPS gained 200k (Gemini Pro), which shifts the `band` column in
+// usage_rollup. Re-sum existing attempt slots so cached rows get the new bands.
+if ((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version < 3) {
+  db.exec(`
+    BEGIN;
+    INSERT OR IGNORE INTO usage_rollup_dirty SELECT DISTINCT slot FROM usage_rollup WHERE away = 0;
+    PRAGMA user_version = 3;
+    COMMIT;
+  `)
+}
+
 /**
  * Rollup rows straight from the attempts and turned-away requests in [lo, hi) (named parameters),
  * per `ms`. Only the first attempt of a client request counts it, and only there as failed or recovered.

@@ -155,4 +155,18 @@ describe('usage rollup', () => {
     }
     assert.equal((db.prepare('SELECT COUNT(*) AS n FROM usage_rollup_dirty').get() as { n: number }).n, 0)
   })
+
+  test('long-context pricing bands agree between raw queries and rollup slots', () => {
+    // 250k input crosses Gemini Pro's 200k step but not OpenAI's 272k step; 300k crosses both.
+    add({ ts: T0 + 1000, id: 'g1', model: 'gemini-3.1-pro-preview', input: 250_000, output: 1000 })
+    add({ ts: T0 + 2000, id: 'o1', model: 'gpt-5.4', input: 300_000, output: 1000 })
+    const raw = summary(T0, T0 + 2 * HOUR)
+    const rolled = summary(T0, T0 + 24 * HOUR)
+    assert.ok(raw.bucketMs < SLOT && rolled.bucketMs >= SLOT)
+    assert.equal(raw.totals.unpricedTokens, 0)
+    assert.ok(Math.abs(raw.totals.value - rolled.totals.value) < 1e-9)
+    // Gemini 3.1 Pro >200k: 0.25M * $4 + 0.001M * $18 = $1.018
+    // GPT-5.4 >272k:        0.3M * $5 + 0.001M * $22.5 = $1.5225
+    assert.ok(Math.abs(rolled.totals.value - 2.5405) < 1e-9, `got ${rolled.totals.value}`)
+  })
 })

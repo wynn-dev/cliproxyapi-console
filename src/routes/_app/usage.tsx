@@ -22,7 +22,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useNow } from '@/hooks/use-now'
 import { consoleApi } from '@/lib/api'
-import { fmtAgo, fmtCompact, fmtMs, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
+import { fmtAgo, fmtCompact, fmtMs, fmtNumber, fmtSuccessRate, fmtTokenBreakdown, fmtUsd } from '@/lib/format'
 import { PRICES_AS_OF } from '@/lib/prices'
 import { queries, useConfigWrite, useCredentialLabels, usageQueries } from '@/lib/queries'
 import type { UsageSummary } from '@/lib/types'
@@ -130,7 +130,7 @@ function UsagePage() {
             <StatCard
               label="Success rate"
               loading={!s}
-              value={t?.requests ? fmtPercent(1 - t.failed / t.requests) : '—'}
+              value={fmtSuccessRate(t?.requests, t?.failed)}
               hint={t && `${fmtNumber(t.requests - t.failed)} succeeded${t.recovered ? `, ${fmtNumber(t.recovered)} after a retry` : ''}`}
             />
             <StatCard
@@ -149,7 +149,7 @@ function UsagePage() {
               label="Tokens"
               loading={!s}
               value={fmtCompact(t?.total)}
-              hint={t?.total ? `${fmtCompact(t.input)} in · ${fmtCompact(t.output)} out · ${fmtCompact(t.cached)} cached` : undefined}
+              hint={fmtTokenBreakdown(t)}
             />
             <StatCard
               label="Avg latency"

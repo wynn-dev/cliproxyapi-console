@@ -3,13 +3,14 @@
  * on the providers' APIs. Shared by the server and the SPA, so it imports nothing. Edit freely.
  *
  * Prices are USD per million tokens, from the official pricing pages on PRICES_AS_OF:
- * platform.claude.com/docs/en/about-claude/pricing, developers.openai.com/api/docs/pricing and, for
- * the Codex models not listed there, their pages under developers.openai.com/api/docs/models.
+ * platform.claude.com/docs/en/about-claude/pricing, developers.openai.com/api/docs/pricing (and,
+ * for the Codex models not listed there, their pages under developers.openai.com/api/docs/models),
+ * and ai.google.dev/gemini-api/docs/pricing (with Vertex AI for Gemini 2.5 Pro and Flash).
  * Models and service tiers not listed here get no price rather than a guess.
  */
 export const PRICES_AS_OF = '2026-10-12'
 
-export type PriceProvider = 'anthropic' | 'openai'
+export type PriceProvider = 'anthropic' | 'openai' | 'google'
 
 /**
  * Per provider defaults, as multipliers of the input price. CPA reports cache writes without their
@@ -21,6 +22,9 @@ export const PROVIDER_DEFAULTS: Record<PriceProvider, { cacheRead: number; cache
   // OpenAI bills cache writes as plain input, except the models below that list a write price.
   // Tier prices differ per model, so they are listed with each model.
   openai: { cacheRead: 0.1, cacheWrite: 1, tiers: {} },
+  // Google bills cache writes as plain input (implicit caching is automatic; explicit storage/hr is
+  // outside token counts). Gemini 3.x and 2.5 cache reads are 0.1× input; Gemini 4 overrides to 0.05×.
+  google: { cacheRead: 0.1, cacheWrite: 1, tiers: { batch: 0.5, flex: 0.5, priority: 1.8 } },
 }
 
 /** Tier names that mean the standard price. Any other tier needs a multiplier below, or gets no price. */
@@ -44,6 +48,7 @@ export interface ModelPrice {
 }
 
 const OPENAI_LONG = { above: 272_000, input: 2, output: 1.5 }
+const GOOGLE_LONG = { above: 200_000, input: 2, output: 1.5 }
 const FLEX = { flex: 0.5, batch: 0.5 }
 const FAST = { ...FLEX, fast: 2, priority: 2 }
 const ULTRAFAST = { ...FAST, ultrafast: 6 }
@@ -97,17 +102,55 @@ export const MODEL_PRICES: ModelPrice[] = [
   { models: ['gpt-5.1-codex', 'gpt-5.1-codex-max', 'gpt-5-codex'], label: 'GPT-5 and 5.1 Codex', provider: 'openai', input: 1.25, output: 10 },
   { models: ['gpt-5.1-codex-mini'], label: 'GPT-5.1 Codex mini', provider: 'openai', input: 0.25, output: 2 },
   { models: ['codex-mini-latest'], label: 'Codex mini', provider: 'openai', input: 1.5, output: 6, cacheRead: 0.25 },
+
+  // Read from ai.google.dev/gemini-api/docs/pricing (and cloud.google.com/vertex-ai/generative-ai/pricing
+  // for Gemini 2.5 Pro and Flash) on 2026-12-10; the rest of the list was not checked again then.
+  { models: ['gemini-4-carbon', 'gemini-4-argon'], label: 'Gemini 4 Carbon and Argon', provider: 'google', input: 4, output: 20, cacheRead: 0.05 },
+  { models: ['gemini-4-neon'], label: 'Gemini 4 Neon', provider: 'google', input: 3, output: 15, cacheRead: 0.05 },
+  { models: ['gemini-4-hydrogen'], label: 'Gemini 4 Hydrogen', provider: 'google', input: 1.5, output: 7.5, cacheRead: 0.05 },
+  {
+    models: ['gemini-3.8-flash', 'gemini-3.6-flash'],
+    label: 'Gemini 3.6 and 3.8 Flash',
+    provider: 'google',
+    input: 0.75,
+    output: 3.75,
+    note: 'Promotional price through 2026-12-31 ($1.50 / $7.50 starting 2027-01-01)',
+  },
+  { models: ['gemini-3.5-flash-lite'], label: 'Gemini 3.5 Flash-Lite', provider: 'google', input: 0.3, output: 2.5 },
+  {
+    models: ['gemini-3.1-pro', 'gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools', 'gemini-3-pro', 'gemini-3-pro-preview'],
+    label: 'Gemini 3 and 3.1 Pro',
+    provider: 'google',
+    input: 2,
+    output: 12,
+    longContext: GOOGLE_LONG,
+  },
+  { models: ['gemini-3-flash', 'gemini-3-flash-preview'], label: 'Gemini 3 Flash', provider: 'google', input: 0.5, output: 3 },
+  { models: ['gemini-3.1-flash-lite', 'gemini-3.1-flash-lite-preview'], label: 'Gemini 3.1 Flash-Lite', provider: 'google', input: 0.25, output: 1.5 },
+  { models: ['gemini-2.5-pro', 'gemini-2.5-pro-preview', 'gemini-2.5-pro-exp'], label: 'Gemini 2.5 Pro', provider: 'google', input: 1.25, output: 10, longContext: GOOGLE_LONG },
+  { models: ['gemini-2.5-flash', 'gemini-2.5-flash-preview'], label: 'Gemini 2.5 Flash', provider: 'google', input: 0.3, output: 2.5 },
+  { models: ['gemini-2.5-flash-lite', 'gemini-2.5-flash-lite-preview'], label: 'Gemini 2.5 Flash-Lite', provider: 'google', input: 0.1, output: 0.4 },
 ]
 
 /**
  * The model's price-list name. Only variants known to cost the same as their model are folded in:
- * date stamps, reasoning effort ("-high", "(high)"), "-thinking" and "-1m". Versions are written
- * with dots ("claude-opus-4-5" → "claude-opus-4.5"). Anything else (-pro, -mini, -fast, ...) stays
- * part of the name, so it only gets a price if it is listed itself.
+ * provider prefixes ("gemini-api://", "models/"), date stamps, stable revision numbers ("-001"),
+ * reasoning effort ("-high", "(high)"), "-thinking" and "-1m". Versions are written with dots
+ * ("claude-opus-4-5" → "claude-opus-4.5"). Anything else (-pro, -mini, -fast, ...) stays part of
+ * the name, so it only gets a price if it is listed itself.
  */
 export function normalizeModel(model: string) {
-  let m = model.trim().toLowerCase().replace(/\s*\([a-z]+\)$/, '')
-  m = m.replace(/-\d{8}(?=$|-)/, '').replace(/-\d{4}-\d{2}-\d{2}(?=$|-)/, '')
+  let m = model
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:gemini-api:\/\/|models\/)/, '')
+    .replace(/\s*\([a-z]+\)$/, '')
+  m = m
+    .replace(/-\d{8}(?=$|-)/, '')
+    .replace(/-\d{4}-\d{2}-\d{2}(?=$|-)/, '')
+    .replace(/-\d{2}-\d{4}(?=$|-)/, '')
+    .replace(/-\d{2}-\d{2}(?=$|-)/, '')
+    .replace(/-00\d$/, '')
   // "-max" is also part of gpt-5.1-codex-max, a model of its own.
   const variant = /(?<!codex)-(minimal|none|low|medium|high|xhigh|max|thinking|1m)$/
   while (variant.test(m)) m = m.replace(variant, '')

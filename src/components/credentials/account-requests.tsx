@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useNow } from '@/hooks/use-now'
 import { consoleApi } from '@/lib/api'
-import { fmtCompact, fmtNumber, fmtPercent } from '@/lib/format'
+import { fmtCompact, fmtNumber, fmtSuccessRate } from '@/lib/format'
 import { usageQueries } from '@/lib/queries'
 import type { UsageRequest } from '@/lib/types'
 
@@ -40,7 +40,7 @@ export function AccountRequests({ authIndex }: { authIndex: string }) {
       <div className="grid grid-cols-3 gap-4">
         <MiniStat label="Requests" value={t ? fmtNumber(t.requests) : undefined} />
         <MiniStat label="Failed" value={t ? fmtNumber(t.failed) : undefined} />
-        <MiniStat label="Success rate" value={t ? (t.requests ? fmtPercent(1 - t.failed / t.requests) : '—') : undefined} />
+        <MiniStat label="Success rate" value={t ? fmtSuccessRate(t.requests, t.failed) : undefined} />
       </div>
       {!!t?.requests && (
         <div className="space-y-1.5">

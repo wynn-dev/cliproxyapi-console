@@ -32,7 +32,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { useNow } from '@/hooks/use-now'
 import { consoleApi } from '@/lib/api'
-import { fmtAgo, fmtBytes, fmtCompact, fmtDuration, fmtMs, fmtNumber, fmtPercent } from '@/lib/format'
+import { fmtAgo, fmtBytes, fmtCompact, fmtDuration, fmtMs, fmtNumber, fmtSuccessRate, fmtTokenBreakdown } from '@/lib/format'
 import { queries, usageQueries } from '@/lib/queries'
 import type { ConsoleStatus } from '@/lib/types'
 
@@ -93,12 +93,12 @@ function Overview() {
           <CardContent className="space-y-6">
             <div className="grid grid-cols-2 gap-x-8 gap-y-5 sm:grid-cols-4">
               <StatCard label="Requests" loading={!usage.data} value={fmtNumber(t?.requests)} hint={t?.failed ? `${fmtNumber(t.failed)} failed` : 'No failures'} />
-              <StatCard label="Success rate" loading={!usage.data} value={t?.requests ? fmtPercent(1 - t.failed / t.requests) : '—'} hint="Across all credentials" />
+              <StatCard label="Success rate" loading={!usage.data} value={fmtSuccessRate(t?.requests, t?.failed)} hint="Across all credentials" />
               <StatCard
                 label="Tokens"
                 loading={!usage.data}
                 value={fmtCompact(t?.total)}
-                hint={t?.total ? `${fmtCompact(t.input)} in · ${fmtCompact(t.output)} out · ${fmtCompact(t.cached)} cached` : undefined}
+                hint={fmtTokenBreakdown(t)}
               />
               <StatCard label="Avg latency" loading={!usage.data} value={fmtMs(t?.avgLatency)} hint={t?.avgTtft ? `${fmtMs(t.avgTtft)} to first token` : undefined} />
             </div>

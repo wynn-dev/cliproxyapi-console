@@ -214,7 +214,7 @@ function mcpUrl(host: string) {
 type Harness = Exclude<ToolId, 'other'>
 const HARNESSES = TOOLS.filter((t) => t.id !== 'other').map((t) => ({ value: t.id as Harness, label: t.label }))
 
-/** The console's read-only limits MCP server (server/mcp.ts): its URL, its two tools and how each harness adds it. */
+/** The console's read-only MCP server (server/mcp.ts): its URL, its five tools and how each harness adds it. */
 function LimitsMcp({ url, clientKey, initial }: { url: string; clientKey: string; initial: Harness }) {
   const [harness, setHarness] = useState<Harness>(initial)
   const setup = {
@@ -233,7 +233,7 @@ function LimitsMcp({ url, clientKey, initial }: { url: string; clientKey: string
       description: (
         <>
           Add this to Codex's main settings file. It applies to plain <Code>codex</Code> and to <Code>codex --profile cliproxy</Code> alike. In Codex,{' '}
-          <Code>/mcp</Code> then lists its two tools.
+          <Code>/mcp</Code> then lists its five tools.
         </>
       ),
     },
@@ -251,25 +251,49 @@ function LimitsMcp({ url, clientKey, initial }: { url: string; clientKey: string
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Limits for agents</CardTitle>
-        <CardDescription>Lets an agent ask how much of its usage limits is left. It only reads; it changes nothing.</CardDescription>
+        <CardTitle>Limits and usage for agents</CardTitle>
+        <CardDescription>
+          Lets an agent check how much of its usage limits is left and inspect token usage, cache efficiency, sessions, and API-equivalent costs. It
+          only reads; it changes nothing.
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
         <div className="max-w-xl">
           <Field label="MCP server URL" value={url} />
         </div>
-        <dl className="grid gap-x-6 gap-y-2.5 text-sm sm:grid-cols-[7rem_minmax(0,1fr)]">
+        <dl className="grid gap-x-6 gap-y-2.5 text-sm sm:grid-cols-[8.5rem_minmax(0,1fr)]">
           <dt>
             <Code>my_limits</Code>
           </dt>
           <dd className="text-pretty text-muted-foreground">
             The account answering this agent's requests: each limit's % left, when it resets and how old that reading is, plus the other accounts of the
-            same provider. It can narrow to one model.
+            same provider. Can narrow to one model.
           </dd>
           <dt>
             <Code>pool_limits</Code>
           </dt>
-          <dd className="text-pretty text-muted-foreground">Every account's limits, by provider: Claude, Codex and Antigravity. It can narrow to one provider.</dd>
+          <dd className="text-pretty text-muted-foreground">Every account's limits, by provider: Claude, Codex and Antigravity. Can narrow to one provider.</dd>
+          <dt>
+            <Code>usage_summary</Code>
+          </dt>
+          <dd className="text-pretty text-muted-foreground">
+            Request counts, success rate, token breakdown, cache hit rate, average latency, and API-equivalent cost over a time window, with breakdowns
+            by model, provider, account, and masked client key, plus an optional time series.
+          </dd>
+          <dt>
+            <Code>usage_sessions</Code>
+          </dt>
+          <dd className="text-pretty text-muted-foreground">
+            Heaviest or most recent conversations with peak and average prompt size, token breakdown, cache hit rate, compactions, API-equivalent cost,
+            and prompt cache-break diagnostics by cause.
+          </dd>
+          <dt>
+            <Code>usage_requests</Code>
+          </dt>
+          <dd className="text-pretty text-muted-foreground">
+            Individual request drill-down, filterable by session, model, provider, account, status, or caller key, and sortable by recency, cost,
+            tokens, input/output size, or latency.
+          </dd>
         </dl>
         <div className="space-y-2.5">
           <div className="space-y-1">
@@ -288,8 +312,8 @@ function LimitsMcp({ url, clientKey, initial }: { url: string; clientKey: string
         </div>
         <p className="text-sm text-pretty text-muted-foreground">
           <span className="font-medium text-foreground">Use a separate client key for each agent.</span> The server works out which account is "yours"
-          from the newest request sent with the key, so agents sharing one key can be told about each other's account. Pick or create the key under
-          Address and key above; it is filled in here.
+          from the newest request sent with the key, and uses that key when <Code>mineOnly</Code> filters usage queries, so agents sharing one key see
+          each other's traffic and account. Pick or create the key under Address and key above; it is filled in here.
         </p>
       </CardContent>
     </Card>

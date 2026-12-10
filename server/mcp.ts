@@ -7,6 +7,7 @@ import { credentialByIndex, listedCredentials } from './limit-history.ts'
 import { type LimitReading, type LimitWindow, RESERVE_WINDOWS, limitWindows } from './limit-windows.ts'
 import { type ListedCredential, limitReadings } from './limits.ts'
 import { management } from './management.ts'
+import { registerUsageTools } from './mcp-usage.ts'
 import { accountReadings, poolLimits } from './pools.ts'
 import { type ReserveLimits, type Row, reserveLimits, rows } from './reserve.ts'
 import { db } from './usage.ts'
@@ -397,7 +398,7 @@ export function mcpServer(key: string) {
     { name: 'cpa-console-limits', version: '1.0.0' },
     {
       instructions:
-        'Read-only view of the usage limits of the accounts CLIProxyAPI routes your requests to. Call my_limits to see how much the account serving you has left (per limit: % left, reset time, how old the reading is, the reserve) and its pool; call pool_limits for every account. Readings come from the providers\' replies to earlier requests, so a reading can be minutes or hours old: check readAt. Nothing here changes routing or settings.',
+        "Read-only view of CLIProxyAPI account limits and token/cost usage. Limits tools: call my_limits for the account serving your client key (% left, reset time, reading age, reserve) and its pool, or pool_limits for every account; readings come from providers' replies to earlier requests so check readAt. Usage tools: call usage_summary for aggregated requests, success rate, token breakdown, cache hit rate, API-equivalent USD cost, conversations, and breakdowns by model/provider/account/masked client key (plus optional time series); call usage_sessions for top or recent conversations with peak/avg prompt size, compactions, cost, and prompt cache-break diagnostics; call usage_requests to drill into individual requests (by sessionId, cost, tokens, latency, or failures). Nothing here changes routing, credentials, or settings.",
     },
   )
 
@@ -432,6 +433,8 @@ export function mcpServer(key: string) {
       return { content: [{ type: 'text', text: allLimitsText(result, snap.now) }], structuredContent: { ...result } }
     },
   )
+
+  registerUsageTools(server, key)
   return server
 }
 

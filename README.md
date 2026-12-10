@@ -27,8 +27,9 @@ CPA, runs it as a supervised process and gives you a polished UI to manage it. Y
 - **API key fallback**: mark a Claude or Codex API key group as a fallback and it only takes traffic while none of that
   provider's accounts can (all held back, cooling down or signed out). It leaves rotation a minute after an account is
   back, so conversations move back to the account instead of staying on the billed key.
-- **Limits for agents over MCP**: coding agents connected through CPA can ask how much limit their own account has left,
-  and their provider's pool, through a read-only MCP server on the console (see [Agents: limits over MCP](#agents-limits-over-mcp)).
+- **Limits and usage for agents over MCP**: coding agents connected through CPA can check remaining account and pool
+  limits and inspect token usage, cache efficiency, sessions, cache breaks, and API-equivalent costs through a read-only
+  MCP server on the console (see [Agents: limits and usage over MCP](#agents-limits-and-usage-over-mcp)).
 - **Settings**: documented forms for routing, retries, networking and logging, plus a YAML editor with diff review.
 - **Logs**: live log tail, CPA process output, and request and error logs.
 
@@ -99,18 +100,33 @@ Their traffic shows in Usage like any other account's. Claude models served thro
 Gemini models have none in the console yet. Clients reach Gemini models at the usual addresses; Connect → Other
 clients has a Gemini-format request too.
 
-### Agents: limits over MCP
+### Agents: limits and usage over MCP
 
-The console serves a read-only MCP server at `http://<console-host>:8320/console/mcp` (Streamable HTTP). An agent can
-call `my_limits` to see how much is left on the account serving its requests (each limit's % left, reset time, how old
-the reading is and the reserve), plus its provider's pool, or `pool_limits` for every account. It changes nothing, and
-serves only the readings the console already has: no request goes to a provider for it.
+The console serves a read-only MCP server at `http://<console-host>:8320/console/mcp` (Streamable HTTP). It changes
+nothing, never sends requests to providers, and exposes five tools:
+
+- **`my_limits`**: how much is left on the account serving this client key (each limit's % left, reset time, reading
+  age, and the reserve), plus its provider's pool. Can narrow to one model.
+- **`pool_limits`**: every account's limits and availability across Claude, Codex, and Antigravity. Can narrow to one
+  provider.
+- **`usage_summary`**: request counts, success rate, token breakdown (input, uncached, cached, cache write, output,
+  reasoning), cache hit rate, average latency/TTFT, API-equivalent USD cost, conversation stats, and top breakdowns by
+  model, provider, account, and masked client key (plus an optional time series).
+- **`usage_sessions`**: top or most recent conversations with peak and average prompt size, token breakdown, cache hit
+  rate, compactions, forks, API-equivalent cost, and a summary of prompt cache breaks and their causes.
+- **`usage_requests`**: individual request drill-down, filterable by session, model, provider, account, status, or
+  caller key, and sortable by recency, cost, tokens, input/output size, or latency.
+
+All three usage tools accept preset time windows (`1h`, `6h`, `24h`, `7d`, `30d`, `all`) or explicit ISO `from`/`to`
+timestamps, and filter by `mineOnly`, `provider`, `model`, `account` (resolved to credential names), plus `status` or
+`sessionId` where applicable. Client keys are always masked in outputs.
 
 It takes the client key your harness already sends to CPA, and finds the account from that key's requests of the last
 6 hours: the account that answered the newest one is the current one. When none did, or other sessions share the key,
-it says so, and returns the pool. Connect with the same key the harness uses for CPA, so the answer is about its own
-traffic, and give each harness a key of its own. **Connect → Limits for agents** in the console shows these with the
-address and a key filled in; here, replace `<console-host>` and `<client key>` (the Overview shows the keys).
+it says so, and returns the pool. Connect with the same key the harness uses for CPA, so `my_limits` and `mineOnly`
+usage queries reflect its own traffic, and give each harness a key of its own. **Connect → Limits and usage for agents**
+in the console shows these with the address and a key filled in; here, replace `<console-host>` and `<client key>` (the
+Overview shows the keys).
 
 Claude Code (`--scope user` adds it for every project):
 
@@ -149,7 +165,8 @@ The Antigravity app, in `mcp_config.json` (**MCP Servers → Manage MCP Servers 
 ```
 
 Other MCP clients connect the same way: the URL, with the key as a Bearer token or an `X-Api-Key` header. Anyone with a
-client key can read every account's name and limits this way; wrong keys count towards the console's lockout.
+client key can read every account's name, limits, and usage history (with client keys masked) this way; wrong keys count
+towards the console's lockout.
 
 ### Keep it running
 

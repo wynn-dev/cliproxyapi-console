@@ -273,7 +273,7 @@ describe('over HTTP with an MCP client', () => {
     try {
       const client = await connect({ 'X-Api-Key': KEY })
       const { tools } = await client.listTools()
-      assert.deepEqual(tools.map((t) => t.name).sort(), ['my_limits', 'pool_limits'])
+      assert.deepEqual(tools.map((t) => t.name).sort(), ['my_limits', 'pool_limits', 'usage_requests', 'usage_sessions', 'usage_summary'])
       assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true))
 
       const mine = await client.callTool({ name: 'my_limits', arguments: {} })

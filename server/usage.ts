@@ -356,6 +356,8 @@ export interface UsageFilter {
   model?: string
   provider?: string
   authIndex?: string
+  /** Multiple auth_index values (e.g. one credential whose auth_index changed over time). */
+  authIndices?: string[]
   apiKey?: string
   status?: 'ok' | 'failed' | 'turned_away'
 }
@@ -368,7 +370,7 @@ export interface UsageFilter {
 const FIRST = `(request_id IS NULL OR request_id = '' OR COALESCE((SELECT o.failed FROM requests o
   WHERE o.request_id = requests.request_id AND o.id < requests.id ORDER BY o.id DESC LIMIT 1), 0) = 0)`
 /** Whether an attempt's client request succeeded in the end: with this attempt or the next success with its id. */
-const REQUEST_OK = `(failed = 0 OR (request_id != '' AND EXISTS (SELECT 1 FROM requests o WHERE o.request_id = requests.request_id
+export const REQUEST_OK = `(failed = 0 OR (request_id != '' AND EXISTS (SELECT 1 FROM requests o WHERE o.request_id = requests.request_id
   AND o.failed = 0 AND o.id > requests.id)))`
 
 function filterSql(f: UsageFilter, extra: (string | false)[]) {
@@ -386,7 +388,13 @@ function filterSql(f: UsageFilter, extra: (string | false)[]) {
 
 function where(f: UsageFilter) {
   const w = filterSql(f, [f.status === 'ok' && REQUEST_OK, f.status === 'failed' && `NOT ${REQUEST_OK}`, f.status === 'turned_away' && '0'])
-  if (f.authIndex) {
+  if (f.authIndices !== undefined) {
+    if (!f.authIndices.length) w.sql += ' AND 0'
+    else {
+      w.sql += ` AND auth_index IN (${f.authIndices.map(() => '?').join(', ')})`
+      w.params.push(...f.authIndices)
+    }
+  } else if (f.authIndex) {
     w.sql += ' AND auth_index = ?'
     w.params.push(f.authIndex)
   }
@@ -394,7 +402,7 @@ function where(f: UsageFilter) {
 }
 
 /** The same filter for turned-away requests, which never reached a credential or succeeded. */
-const whereTurnedAway = (f: UsageFilter) => filterSql(f, [(!!f.authIndex || f.status === 'ok') && '0'])
+const whereTurnedAway = (f: UsageFilter) => filterSql(f, [(!!f.authIndex || f.authIndices !== undefined || f.status === 'ok') && '0'])
 
 // API-price value of an attempt, or NULL without a price, for SQL: node:sqlite calls back into JS per row.
 // `band` is how many LONG_CONTEXT_STEPS its input exceeded (BAND).
@@ -405,7 +413,7 @@ db.function('api_value', { deterministic: true }, (model, tier, uncached, cacheR
 const PRICE_MODEL = "COALESCE(NULLIF(response_model, ''), model)"
 const PRICE_TIER = "COALESCE(NULLIF(response_service_tier, ''), service_tier)"
 const BAND = LONG_CONTEXT_STEPS.map((n) => `(input_tokens > ${n})`).join(' + ') || '0'
-const VALUE = `api_value(${PRICE_MODEL}, ${PRICE_TIER},
+export const VALUE = `api_value(${PRICE_MODEL}, ${PRICE_TIER},
   MAX(input_tokens - cached_tokens - cache_write_tokens, 0), cached_tokens, cache_write_tokens, output_tokens, ${BAND})`
 
 // ---------------------------------------------------------------------------------------------
@@ -417,7 +425,7 @@ const VALUE = `api_value(${PRICE_MODEL}, ${PRICE_TIER},
 // rollUp sums them again, in the background (scheduleRollUp) or before a summary reads them. Value
 // is left as tokens per price model, tier and band, so it follows the current prices.
 
-const SLOT = 900_000
+export const SLOT = 900_000
 const ROLLUP_COLUMNS = `slot, model, provider, api_key, auth_index, user_agent, price_model, price_tier, band, ok, away,
   requests, failed, recovered, attempts, failed_attempts, input, output, reasoning, cached, cache_write, uncached,
   total, latency, ttft, ttft_count, turned_away`
@@ -659,11 +667,25 @@ export function usageReady() {
 export function withUsageRows<T>(f: UsageFilter, read: () => T, ms = SLOT): T {
   const clauses = ['1']
   const params: Record<string, SQLInputValue> = { from: f.from, to: f.to }
-  for (const [col, name, v] of [['model', 'model', f.model], ['provider', 'provider', f.provider], ['api_key', 'apiKey', f.apiKey], ['auth_index', 'authIndex', f.authIndex]] as const) {
+  for (const [col, name, v] of [['model', 'model', f.model], ['provider', 'provider', f.provider], ['api_key', 'apiKey', f.apiKey]] as const) {
     if (v) {
       clauses.push(`${col} = $${name}`)
       params[name] = v
     }
+  }
+  if (f.authIndices !== undefined) {
+    if (!f.authIndices.length) clauses.push('0')
+    else {
+      const names = f.authIndices.map((idx, i) => {
+        const key = `auth${i}`
+        params[key] = idx
+        return `$${key}`
+      })
+      clauses.push(`auth_index IN (${names.join(', ')})`)
+    }
+  } else if (f.authIndex) {
+    clauses.push('auth_index = $authIndex')
+    params.authIndex = f.authIndex
   }
   if (f.status) clauses.push({ ok: 'ok = 1', failed: 'ok = 0', turned_away: 'away = 1' }[f.status])
 
@@ -739,7 +761,7 @@ const WEEK = 7 * 86_400_000
 const BUCKETS = [60_000, 300_000, 900_000, 3_600_000, 3 * 3_600_000, 6 * 3_600_000, 86_400_000, WEEK]
 
 /** The first record's time, or undefined without any. Both tables are indexed on ts, so this is a lookup. */
-function oldestTs() {
+export function oldestTs() {
   const { ts } = db.prepare('SELECT MIN(ts) AS ts FROM (SELECT MIN(ts) AS ts FROM requests UNION ALL SELECT MIN(ts) FROM turned_away)').get() as { ts: number | null }
   return ts ?? undefined
 }
@@ -751,7 +773,7 @@ export function usageSummary(f: UsageFilter, tzOffsetMin: number) {
   // Align day buckets to the viewer's local midnight, and weeks to Monday (the epoch was a Thursday).
   const shift = -tzOffsetMin * 60_000 + (bucket === WEEK ? 3 * 86_400_000 : 0)
   // Filtered to one credential, requests are its attempts, as in byCredential.
-  const perAttempt = !!f.authIndex
+  const perAttempt = !!(f.authIndex || f.authIndices !== undefined)
   const sums = metrics(perAttempt)
   const [requests, failed] = perAttempt ? ['attempts', 'failed_attempts'] : ['requests', 'failed']
   return withUsageRows(f, () => {

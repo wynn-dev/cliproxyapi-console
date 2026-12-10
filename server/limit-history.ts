@@ -145,14 +145,35 @@ db.exec('CREATE TABLE IF NOT EXISTS credential_names (auth_index TEXT PRIMARY KE
 const saveName = db.prepare(`
   INSERT INTO credential_names (auth_index, name, provider) VALUES (?, ?, ?)
   ON CONFLICT (auth_index) DO UPDATE SET name = excluded.name, provider = excluded.provider`)
+const allSavedNames = db.prepare('SELECT auth_index AS authIndex, name, provider FROM credential_names')
 const knownNames = new Map(
-  (db.prepare('SELECT auth_index AS authIndex, name, provider FROM credential_names').all() as { authIndex: string; name: string; provider: string }[]).map(
-    (r) => [r.authIndex, { name: r.name, provider: r.provider }],
-  ),
+  (allSavedNames.all() as { authIndex: string; name: string; provider: string }[]).map((r) => [r.authIndex, { name: r.name, provider: r.provider }]),
 )
 
 /** The credential file name and provider behind a usage record's auth_index, also once CPA no longer lists it. */
 export const credentialByIndex = (authIndex: string) => credentials.get(authIndex) ?? knownNames.get(authIndex)
+
+/**
+ * Every auth_index known to belong to a credential name (live or historical). Exact match wins;
+ * falls back to case-insensitive match when no exact name matches.
+ */
+export function authIndicesByName(name: string): string[] {
+  const target = name.trim()
+  if (!target) return []
+  const lower = target.toLowerCase()
+  const exact = new Set<string>()
+  const ci = new Set<string>()
+  for (const [idx, cred] of credentials) {
+    if (cred.name === target) exact.add(idx)
+    else if (cred.name.toLowerCase() === lower) ci.add(idx)
+  }
+  for (const r of allSavedNames.all() as { authIndex: string; name: string }[]) {
+    if (credentials.has(r.authIndex)) continue
+    if (r.name === target) exact.add(r.authIndex)
+    else if (r.name.toLowerCase() === lower) ci.add(r.authIndex)
+  }
+  return [...(exact.size ? exact : ci)]
+}
 
 /** Fed from the limits recorder's poll of CPA's credential list. */
 export function recordCredentialLimits(files: (ListedAccount & { quota?: Partial<LimitReading> })[]) {

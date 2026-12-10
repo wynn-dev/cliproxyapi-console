@@ -123,7 +123,8 @@ export function unsupportedReason() {
 }
 
 async function fetchEdge(name: string) {
-  const res = await fetch(`${EDGE_URL}/${name}`, { signal: AbortSignal.timeout(5 * 60_000) })
+  // no-store and no-cache: a check right after a release is published must see it, not a cached copy.
+  const res = await fetch(`${EDGE_URL}/${name}`, { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' }, signal: AbortSignal.timeout(5 * 60_000) })
   if (!res.ok) throw new Error(`${name}: HTTP ${res.status}`)
   return Buffer.from(await res.arrayBuffer())
 }

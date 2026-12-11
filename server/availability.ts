@@ -12,6 +12,11 @@ export interface PoolAccount {
   status?: string
   unavailable?: boolean
   next_retry_after?: string
+  /**
+   * Reached only with its own model prefix (routing.force-model-prefix on, prefix set): outside the
+   * provider's shared pool, so poolAvailability leaves it out.
+   */
+  isolated?: boolean
 }
 
 /** A hold the console has in force on an account (not one overridden by hand). */
@@ -48,9 +53,11 @@ export interface ProviderAvailability {
   held: Partial<Record<Exclude<Availability, 'available'>, { count: number; until?: number }>>
 }
 
+/** Each provider's shared pool: isolated accounts serve only their prefix, so they are not counted. */
 export function poolAvailability(accounts: PoolAccount[], holdOf: (name: string) => PoolHold | undefined, now: number): ProviderAvailability[] {
   const out = new Map<string, ProviderAvailability>()
   for (const a of accounts) {
+    if (a.isolated) continue
     const p = out.get(a.provider) ?? { provider: a.provider, total: 0, available: 0, held: {} }
     out.set(a.provider, p)
     p.total++

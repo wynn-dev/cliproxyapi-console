@@ -9,6 +9,7 @@ import { type ListedCredential, limitReadings } from './limits.ts'
 import { management } from './management.ts'
 import { registerUsageTools } from './mcp-usage.ts'
 import { accountReadings, poolLimits } from './pools.ts'
+import { type Isolation, isIsolated, isolation, lastIsolation } from './prefixes.ts'
 import { type ReserveLimits, type Row, reserveLimits, rows } from './reserve.ts'
 import { db } from './usage.ts'
 
@@ -72,7 +73,7 @@ export function callerTraffic(key: string, now: number, model?: string): Traffic
 /** The provider a model name most likely runs on, for a caller with no requests to go by. */
 export function providerOfModel(model: string | undefined) {
   const m = model?.toLowerCase() ?? ''
-  if (/claude|opus|sonnet|haiku|fable/.test(m)) return 'claude'
+  if (/claude|opus|sonnet|haiku|fable|mythos/.test(m)) return 'claude'
   if (/gpt|codex|^o\d/.test(m)) return 'codex'
   if (/gemini/.test(m)) return 'antigravity'
   return undefined
@@ -88,6 +89,8 @@ export interface Snapshot {
   fable: Record<string, { until: number }>
   reserve: ReserveLimits
   routing?: { strategy: string; sessionAffinity: boolean }
+  /** Each account's model prefix, and whether CPA forces prefixes (which isolates prefixed accounts). */
+  isolation?: Isolation
 }
 
 export interface LimitView {
@@ -113,13 +116,23 @@ export interface AccountView {
   /** Whether it takes requests now, or why not: reserved (held by the reserve), extra-usage, signed-out, cooling, disabled. */
   state: Availability
   stateUntil?: string
+  /** Its model prefix: its models are also reached as `<prefix>/<model>`. */
+  prefix?: string
+  /**
+   * Reached only with its prefix (CPA forces model prefixes): not part of the provider's shared pool,
+   * so its limits are no headroom for requests without the prefix.
+   */
+  isolated?: boolean
   limits: LimitView[]
   note?: string
 }
 
 export interface PoolView {
   provider: string
+  /** Accounts in the shared pool; isolated ones (reached only with their own model prefix) are left out. */
   accounts: number
+  /** Isolated accounts of the provider, left out of everything here. */
+  isolatedAccounts?: number
   available: number
   /** Accounts that can't take requests, by why, with the soonest one back. */
   unavailable: Partial<Record<Exclude<Availability, 'available'>, { count: number; until?: string }>>
@@ -171,20 +184,36 @@ function accountView(snap: Snapshot, c: ListedCredential): AccountView {
     },
   )
   const { state, until } = availability({ ...c, provider }, hold, now)
+  const prefix = snap.isolation?.prefixes[c.name]
+  const isolated = isIsolated(snap.isolation, c.name)
   const note = limits.length
     ? undefined
     : provider === 'antigravity'
       ? "No limits read yet: the console reads Antigravity quotas through the Antigravity CLI (agy) every few minutes, when it's installed."
       : "No limits read yet: the provider reports them with its replies, so they show once the account has served a request."
-  return { account: c.name, provider, state, ...(until ? { stateUntil: iso(until) } : {}), limits, ...(note ? { note } : {}) }
+  return {
+    account: c.name,
+    provider,
+    state,
+    ...(until ? { stateUntil: iso(until) } : {}),
+    ...(prefix ? { prefix } : {}),
+    ...(isolated ? { isolated } : {}),
+    limits,
+    ...(note ? { note } : {}),
+  }
 }
 
 /** The accounts the Overview lists: all but those turned off by hand. */
 const inPool = (snap: Snapshot) => snap.credentials.filter((c) => c.provider && !turnedOff({ ...c, provider: c.provider }, holdOf(snap, c.name)))
 
-/** Each provider's pool: how many accounts take requests, and its weekly (and Claude's Fable) limit added up. */
+/**
+ * Each provider's shared pool: how many accounts take requests, and its weekly (and Claude's Fable)
+ * limit added up. Isolated accounts serve only their own prefix, so they are not counted.
+ */
 export function poolViews(snap: Snapshot, providers?: string[]): PoolView[] {
-  const accounts = inPool(snap).filter((c) => !providers || providers.includes(c.provider!))
+  const all = inPool(snap).filter((c) => !providers || providers.includes(c.provider!))
+  const accounts = all.filter((c) => !isIsolated(snap.isolation, c.name))
+  const isolatedOf = (provider: string) => all.filter((c) => c.provider === provider && isIsolated(snap.isolation, c.name)).length
   const totals = poolLimits(
     accounts.flatMap((c) => {
       const row = snap.holds.get(c.name)
@@ -202,6 +231,7 @@ export function poolViews(snap: Snapshot, providers?: string[]): PoolView[] {
   ).map((p) => ({
     provider: p.provider,
     accounts: p.total,
+    ...(isolatedOf(p.provider) ? { isolatedAccounts: isolatedOf(p.provider) } : {}),
     available: p.available,
     unavailable: Object.fromEntries(Object.entries(p.held).map(([k, v]) => [k, { count: v.count, ...(v.until ? { until: iso(v.until) } : {}) }])),
     limits: totals
@@ -269,6 +299,12 @@ export function myLimits(snap: Snapshot, traffic: Traffic[], model?: string): My
     snap.routing?.sessionAffinity ? 'Sticky sessions are on, so an ongoing conversation stays on its account until that account is held back or runs out.' : '',
     several ? 'More than one account answered this key in the same 15 minutes: other sessions or agents share the key, so yours may be on any of them.' : '',
     away.length ? `${away.map((a) => a.account).join(', ')} no longer takes requests (${away.map((a) => a.state).join(', ')}): your next requests go to another account of the pool.` : '',
+    ...accounts
+      .filter((a) => a.isolated)
+      .map(
+        (a) =>
+          `${a.account} is isolated: it serves only requests for ${a.prefix}/<model>. Its limits are its own; the ${a.provider} pool below is the shared one and does not include it.`,
+      ),
   ]
     .filter(Boolean)
     .join(' ')
@@ -317,7 +353,12 @@ function limitLine(l: LimitView, now: number) {
 
 function accountText(a: AccountView, now: number) {
   const until = a.stateUntil ? ` until ${a.stateUntil} (in ${span(Date.parse(a.stateUntil) - now)})` : ''
-  const lines = [`${a.provider} account ${a.account}: ${STATE_TEXT[a.state]}${until}`]
+  const lines = [`${a.provider} account ${a.account}${a.isolated ? ' [ISOLATED]' : ''}: ${STATE_TEXT[a.state]}${until}`]
+  if (a.isolated) {
+    lines.push(
+      `  Isolated: reached only as ${a.prefix}/<model> (CLIProxyAPI forces model prefixes). Not part of the ${a.provider} pool: its limits are no headroom for requests without that prefix.`,
+    )
+  } else if (a.prefix) lines.push(`  Model prefix ${a.prefix}/: also reached as ${a.prefix}/<model>.`)
   lines.push(...a.limits.map((l) => limitLine(l, now)))
   if (a.note) lines.push(`  ${a.note}`)
   return lines.join('\n')
@@ -326,6 +367,9 @@ function accountText(a: AccountView, now: number) {
 function poolText(p: PoolView, now: number) {
   const away = Object.entries(p.unavailable).map(([k, v]) => `${v.count} ${k}${v.until ? ` (first back in ${span(Date.parse(v.until) - now)})` : ''}`)
   const lines = [`${p.provider} pool: ${p.available} of ${p.accounts} accounts take requests${away.length ? `; ${away.join(', ')}` : ''}`]
+  if (p.isolatedAccounts) {
+    lines.push(`  (${p.isolatedAccounts} isolated account${p.isolatedAccounts === 1 ? '' : 's'} with ${p.isolatedAccounts === 1 ? 'its' : 'their'} own model prefix not counted here)`)
+  }
   for (const l of p.limits) {
     const next = l.nextReset ? `; next reset in ${span(Date.parse(l.nextReset.at) - now)} gives back ${l.nextReset.givesBackAccounts} account's worth` : ''
     const unread = l.unread ? ` (${l.unread} not read yet, counted as unused)` : ''
@@ -373,9 +417,11 @@ export async function snapshot(now = Date.now()): Promise<Snapshot> {
     // CPA busy or restarting: the list of the console's last poll does.
   }
   const cfg = readCpaConfig()
+  const listed = credentials ?? (listedCredentials() as ListedCredential[])
   return {
     now,
-    credentials: credentials ?? (listedCredentials() as ListedCredential[]),
+    credentials: listed,
+    isolation: await isolation(listed).catch(() => lastIsolation()),
     stored: limitReadings(),
     holds: rows(),
     fable: fableStatus(),

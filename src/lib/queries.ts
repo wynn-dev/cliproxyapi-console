@@ -3,7 +3,7 @@ import { toast } from 'sonner'
 import { consoleApi, mgmt } from './api'
 import { fmtWhen } from './format'
 import { hiddenByDefault, type LimitReading } from './limits'
-import type { AgyStatus, ApiKeyGroup, ConsoleStatus, CredentialsList, LimitChecks, LimitResetKind, OrderStatus, ReleaseInfo, ReserveStatus, UsageFacets, UsageSummary, V8Config } from './types'
+import type { AgyStatus, ApiKeyGroup, ConsoleStatus, CredentialsList, Isolation, LimitChecks, LimitResetKind, MythosStatus, OrderStatus, ReleaseInfo, ReserveStatus, UsageFacets, UsageSummary, V8Config } from './types'
 
 /** The Overview's gauge choice: gauges hidden by hand, and gauges hidden by default that were shown by hand. */
 export interface GaugeChoice {
@@ -61,6 +61,22 @@ export const queries = {
       queryKey: ['console', 'order'],
       queryFn: () => consoleApi<OrderStatus>('/order'),
       refetchInterval: 10_000,
+    }),
+  /**
+   * Each credential's model prefix and whether CPA forces prefixes. Under the credentials key, so
+   * credential and config writes (which invalidate ['mgmt']) refresh it.
+   */
+  isolation: () =>
+    queryOptions({
+      queryKey: ['mgmt', 'credentials', 'isolation'],
+      queryFn: () => consoleApi<Isolation>('/isolation'),
+      refetchInterval: 30_000,
+    }),
+  /** Mythos access per Claude account, and the model list the console keeps for CPA. */
+  mythos: () =>
+    queryOptions({
+      queryKey: ['console', 'mythos'],
+      queryFn: () => consoleApi<MythosStatus>('/mythos'),
     }),
   /** Limit checks for idle accounts: whether they are on, and each account's last check. */
   limitChecks: () =>
@@ -233,4 +249,18 @@ export function useCredentialLabels() {
     }
   }
   return map
+}
+
+/** Turns Mythos access on or off for a Claude account. */
+export function useMythosToggle() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { name: string; enabled: boolean }) => consoleApi<MythosStatus>('/mythos', { method: 'PUT', body }),
+    onSuccess: (status) => {
+      qc.setQueryData(queries.mythos().queryKey, status)
+      // The exclusions and models.catalog changed.
+      void qc.invalidateQueries({ queryKey: ['mgmt'] })
+    },
+    onError: (err) => toast.error('Could not change Mythos access', { description: err.message }),
+  })
 }

@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { AlertTriangleIcon, CircleAlertIcon } from 'lucide-react'
 import { StatusDot } from '@/components/common'
 import { reserveHold, useTicker } from '@/components/credentials/lib'
+import { useIsolation } from '@/lib/isolation'
 import { Countdown } from '@/components/credentials/status'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -25,9 +26,13 @@ function usePools(running: boolean) {
   const credentials = useQuery({ ...queries.credentials(), enabled: running })
   const reserve = useQuery({ ...queries.reserve(), enabled: running })
   const now = useTicker(running, 5_000)
-  // Accounts turned off by hand aren't counted; which ones the console turned off is known once the reserve is in.
-  const files = (credentials.data?.files ?? []).filter((f) => !turnedOff(f, reserveHold(f, reserve.data)))
-  if (!running || reserve.isPending || !files.length) return undefined
+  const iso = useIsolation(running)
+  // Accounts turned off by hand aren't counted, nor isolated ones (reached only with their own model prefix):
+  // only the shared pool. Which accounts the console turned off is known once the reserve is in.
+  const files = (credentials.data?.files ?? [])
+    .filter((f) => !turnedOff(f, reserveHold(f, reserve.data)))
+    .map((f) => ({ ...f, isolated: iso.isolated(f.name) }))
+  if (!running || reserve.isPending || iso.pending || !files.length) return undefined
 
   const byName = new Map(files.map((f) => [f.name, f]))
   const holdOf = (name: string) => {
@@ -36,7 +41,7 @@ function usePools(running: boolean) {
   }
   const pools = poolAvailability(files, holdOf, now).sort((a, b) => rank(a.provider) - rank(b.provider) || a.provider.localeCompare(b.provider))
   // Fable held on every available Claude account: Fable requests fail while other models work.
-  const claude = files.filter((f) => f.provider === 'claude' && availability(f, holdOf(f.name), now).state === 'available')
+  const claude = files.filter((f) => f.provider === 'claude' && !f.isolated && availability(f, holdOf(f.name), now).state === 'available')
   const fable = claude.map((f) => reserve.data?.fable?.[f.name])
   const fableOut = claude.length > 0 && fable.every(Boolean)
   const fableBack = fableOut ? Math.min(...fable.map((h) => h!.until)) : 0

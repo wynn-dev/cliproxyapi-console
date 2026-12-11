@@ -11,14 +11,17 @@ import { failInstall, installProgress, installRelease, installedVersion, latestR
 import { configExists, readCpaConfig, writeInitialConfig } from './cpa-config.ts'
 import { INSTALL_URL, defaults, env, paths } from './env.ts'
 import { insights } from './insights.ts'
-import { limitHistory } from './limit-history.ts'
+import { limitHistory, listedCredentials } from './limit-history.ts'
 import { clientKey, mcpHandler } from './mcp.ts'
 import { limitCheckStatus, setLimitChecks, useLimitReset } from './limit-checks.ts'
 import { limitReadings } from './limits.ts'
 import { hiddenByDefault } from './limit-windows.ts'
 import { fableStatus } from './fable.ts'
 import { apiKeyStatus, setBalance, setFallback } from './fallback.ts'
+import { management } from './management.ts'
+import { mythosStatus, setMythos } from './mythos.ts'
 import { orderStatus, setOrderEnabled, setOwnPriority } from './order.ts'
+import { isolation } from './prefixes.ts'
 import { type ReserveLimits, reserveStatus, setHoldExtraUsage, setReleaseWhenAllHeld, setReserveLimits } from './reserve.ts'
 import { appDirs, commandIn, isVersion, latestEdge, startRollback, startUpdate, unsupportedReason, updateProgress, versionIn } from './self-update.ts'
 import { repointService } from './service.ts'
@@ -326,6 +329,27 @@ app.post('/console/api/sign-in', async (c) => {
 app.get('/console/api/sign-in', (c) => {
   const result = signInResult(c.req.query('state') ?? '')
   return result ? c.json(result) : c.json({ error: 'Unknown sign-in' }, 404)
+})
+
+// Mythos access per Claude account: the console's model list for CPA, and the Mythos models excluded on every other Claude account.
+app.get('/console/api/mythos', (c) => c.json(mythosStatus()))
+
+app.put('/console/api/mythos', async (c) => {
+  const { name, enabled } = await c.req.json<{ name?: unknown; enabled?: unknown }>().catch(() => ({ name: undefined, enabled: undefined }))
+  if (typeof name !== 'string' || !name) return c.json({ error: 'name is required' }, 400)
+  if (typeof enabled !== 'boolean') return c.json({ error: 'enabled must be true or false' }, 400)
+  try {
+    return c.json(await setMythos(name, enabled))
+  } catch (err) {
+    return c.json({ error: (err as Error).message }, 502)
+  }
+})
+
+// Each credential's model prefix (CPA's list doesn't carry it) and whether CPA forces prefixes, which isolates prefixed accounts.
+app.get('/console/api/isolation', async (c) => {
+  const res = await management('/credentials').catch(() => undefined)
+  const files = res?.ok ? (((await res.json()) as { files?: { name: string; modtime?: string }[] }).files ?? []) : listedCredentials()
+  return c.json(await isolation(files))
 })
 
 app.get('/console/api/order', (c) => c.json(orderStatus()))

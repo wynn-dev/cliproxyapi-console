@@ -56,6 +56,9 @@ const { rows, saveRow } = await import('../server/reserve.ts')
 const { applySignIn, signInWarnings } = await import('../server/sign-in.ts')
 const { orderStatus } = await import('../server/order.ts')
 const { supervisor } = await import('../server/supervisor.ts')
+const { mythosAdded, mythosStatus } = await import('../server/mythos.ts')
+const { updateState } = await import('../server/state.ts')
+const { db } = await import('../server/usage.ts')
 supervisor.state = 'running'
 supervisor.port = (server.address() as AddressInfo).port
 after(() => fs.rmSync(data, { recursive: true, force: true }))
@@ -132,6 +135,35 @@ describe('Sign in again', () => {
     assert.deepEqual(cpa.cooldownResets, ['cl1'])
     await applySignIn(cpa.files as never)
     assert.equal(signInWarnings()[name], undefined)
+  })
+
+  test('keeps a signed-out account on when only a prefix-isolated account would be left', async () => {
+    const name = 'claude-shared@example.com.json'
+    const old = new Date(Date.now() - 3_600_000).toISOString()
+    cpa.files = [
+      { name, provider: 'claude', disabled: false, modtime: old, auth_index: 'cl3', status: 'error', status_message: 'unauthorized (refresh token invalid)', unavailable: true },
+      { name: 'claude-cyber@example.com.json', provider: 'claude', disabled: false, modtime: old, auth_index: 'cl4', isolated: true },
+    ]
+    await applySignIn(cpa.files as never)
+    assert.equal(signInWarnings()[name]?.kind, 'signed-out')
+    assert.equal(rows().get(name), undefined)
+    assert.equal(cpa.files[0].disabled, false)
+  })
+
+  test("keeps the user's excluded models, not the ones Fable and Mythos access added, and the Mythos opt-in", async () => {
+    const name = 'claude-other@example.com.json'
+    cpa.files = [{ name, provider: 'claude', disabled: false, modtime: new Date(Date.now() - 3_600_000).toISOString(), auth_index: 'cl2' }]
+    cpa.disk[name] = { type: 'claude', email: 'other@example.com', access_token: 'old-token', excluded_models: ['claude-haiku-*', 'claude-fable-*', 'claude-mythos-*'] }
+    updateState({ mythos: ['claude-cyber@example.com.json'] })
+    db.prepare('INSERT INTO mythos_exclusion (name, pending) VALUES (?, 0)').run(name)
+    db.prepare('INSERT INTO fable_hold (name, until, added) VALUES (?, ?, ?)').run(name, Date.now() + 3_600_000, JSON.stringify(['claude-fable-*']))
+
+    const result = await signInAgain('state-cl-2', 'claude', name, { type: 'claude', email: 'other@example.com', access_token: 'new-token' })
+    assert.equal(result.status, 'done')
+    assert.deepEqual(cpa.disk[name].excluded_models, ['claude-haiku-*'])
+    // Mythos access still tracks it, so its next pass adds the exclusion back (and may remove it later).
+    assert.deepEqual(mythosAdded(name), ['claude-mythos-*'])
+    assert.deepEqual(mythosStatus().accounts, ['claude-cyber@example.com.json'])
   })
 
   test('refuses a provider it cannot sign in', async () => {

@@ -205,7 +205,8 @@ export function applyFallback(files: Listed[], now = Date.now()) {
         continue
       }
       const accounts = files.filter((f) => f.provider === provider)
-      const available = accounts.filter((f) => availability(f as PoolAccount, undefined, now).state === 'available').length
+      // An isolated account only serves its own prefix: it can't stand in for the pool, so it doesn't keep the fallback out.
+      const available = accounts.filter((f) => !f.isolated && availability(f as PoolAccount, undefined, now).state === 'available').length
       if (available) availableSince.set(provider, availableSince.get(provider) ?? now)
       else availableSince.delete(provider)
       try {

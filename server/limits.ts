@@ -1,5 +1,7 @@
 import { applyFable } from './fable.ts'
 import { applyFallback } from './fallback.ts'
+import { applyMythos } from './mythos.ts'
+import { isIsolated, isolation } from './prefixes.ts'
 import { recordCredentialLimits } from './limit-history.ts'
 import { FABLE_READ_AT } from './limit-windows.ts'
 import { management } from './management.ts'
@@ -32,6 +34,10 @@ export interface ListedCredential {
   created_at?: string
   last_refresh?: string
   quota?: { observed_at?: string; signals?: Record<string, string> }
+  /** OAuth sign-in or API key (`api_key`). */
+  account_type?: string
+  /** Set by the console, not CPA: reached only with its own model prefix, so outside the shared pool (prefixes.ts). */
+  isolated?: boolean
 }
 
 const UPSERT = `
@@ -127,15 +133,20 @@ export function startLimitRecorder() {
     if (busy) return
     busy = true
     try {
-      const files = await record()
-      if (files) {
+      const listed = await record()
+      if (listed) {
         const readings = limitReadings()
+        // Prefix-isolated accounts stay out of everything that counts the shared pool.
+        const iso = await isolation(listed).catch(() => undefined)
+        const files = listed.map((f) => (isIsolated(iso, f.name) ? { ...f, isolated: true } : f))
         // Sign-in first: an account that needs one is held whatever its limits say. Each stage runs
         // even when one before it failed.
         const stages: [string, () => Promise<void>][] = [
           ['Sign-in check', () => applySignIn(files)],
           ['Account reserve', () => applyReserve(files, readings)],
           ['Fable reserve', () => applyFable(files, readings)],
+          // After Fable: both write excluded_models, so they take turns.
+          ['Mythos access', () => applyMythos(files)],
           ['Release', () => applyRelease(files, readings)],
           ['Account order', () => applyOrder(files, readings)],
           ['API key fallback', () => applyFallback(files)],

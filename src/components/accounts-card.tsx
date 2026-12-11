@@ -6,6 +6,8 @@ import { StatusDot } from '@/components/common'
 import { CredentialSheet } from '@/components/credentials/credential-sheet'
 import { accountName, credState, reserveHold, reserveNote, useAccountParam } from '@/components/credentials/lib'
 import { ModelsDialog } from '@/components/credentials/models-dialog'
+import { PrefixBadge } from '@/components/credentials/prefix'
+import { useIsolation } from '@/lib/isolation'
 import { CredentialStatus, SignInHint } from '@/components/credentials/status'
 import { AccountMeters, PoolMeter, accountWindows } from '@/components/limit-meter'
 import { PoolSummary } from '@/components/pool-availability'
@@ -48,6 +50,10 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
   const agy = useQuery({ ...queries.agy(), enabled: running && files.some((c) => c.provider === 'antigravity') })
   // Accounts turned off by hand stay on Credentials; which ones the console turned off is known once the reserve is in.
   const accounts = files.filter((c) => !turnedOff(c, reserveHold(c, reserve.data))).sort(byRoutingOrder)
+  // Accounts only reached with their own model prefix: listed apart, and left out of the pools.
+  const iso = useIsolation(running)
+  const shared = accounts.filter((c) => !iso.isolated(c.name))
+  const isolated = accounts.filter((c) => iso.isolated(c.name))
   const routing = routingOf(config.data)
   const scattered = hasAccountPool(accounts) && !keepsCachesWarm(routing)
   const setOpen = useAccountParam(account, credentials.data?.files)
@@ -55,13 +61,13 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
   // The pool the forecast counts: accounts on, and those the console holds back, other than signed-out
   // ones. Which accounts are held is only known once the reserve status is in.
   const pools = poolLimits(
-    reserve.data
+    reserve.data && !iso.pending
       ? accounts.flatMap((c) => {
           const hold = reserve.data.accounts[c.name]
           if (!PROVIDER_ORDER.includes(c.provider) || (c.disabled && (!hold || hold.reason === 'signed-out'))) return []
           const weeklyHold = hold && (hold.windows as string[]).some((w) => w === 'weekly' || w === 'Weekly') ? hold.until : undefined
           const holds = { Weekly: weeklyHold, Fable: reserve.data.fable?.[c.name]?.until }
-          return [{ provider: c.provider, ...accountReadings(c.quota, stored.data?.[c.name]), holds }]
+          return [{ provider: c.provider, ...accountReadings(c.quota, stored.data?.[c.name]), holds, isolated: iso.isolated(c.name) }]
         })
       : [],
     now,
@@ -149,21 +155,36 @@ export function AccountsCard({ running, account }: { running: boolean; account?:
                 })}
               </ul>
             )}
-            <ul className={cn(shownPools.length > 0 && 'pt-1.5')}>
-              {accounts.map((c) => (
-                <AccountRow
-                  key={c.id}
-                  account={c}
-                  readings={accountReadings(c.quota, stored.data?.[c.name])}
-                  check={c.provider === 'antigravity' ? agyCheck(agy.data, c.name) : checks.data?.enabled ? checks.data.accounts[c.name] : undefined}
-                  reserve={reserve.data}
-                  hidden={hidden}
-                  expected={c.provider === 'claude' && fableShown ? ['Fable'] : undefined}
-                  now={now}
-                  onOpen={() => setOpen(c.name)}
-                />
-              ))}
-            </ul>
+            {[shared, isolated].map(
+              (list, i) =>
+                list.length > 0 && (
+                  <section key={i} className={cn(i === 0 ? shownPools.length > 0 && 'pt-1.5' : shared.length > 0 && 'mt-1.5 border-t pt-3')}>
+                    {i === 1 && (
+                      <h3 className="text-xs text-muted-foreground">
+                        <span className="font-medium text-foreground">Isolated</span> · reached only with their model prefix, so not counted in the
+                        shared pool
+                      </h3>
+                    )}
+                    <ul>
+                      {list.map((c) => (
+                        <AccountRow
+                          key={c.id}
+                          account={c}
+                          prefix={iso.prefixOf(c.name)}
+                          isolated={i === 1}
+                          readings={accountReadings(c.quota, stored.data?.[c.name])}
+                          check={c.provider === 'antigravity' ? agyCheck(agy.data, c.name) : checks.data?.enabled ? checks.data.accounts[c.name] : undefined}
+                          reserve={reserve.data}
+                          hidden={hidden}
+                          expected={c.provider === 'claude' && fableShown ? ['Fable'] : undefined}
+                          now={now}
+                          onOpen={() => setOpen(c.name)}
+                        />
+                      ))}
+                    </ul>
+                  </section>
+                ),
+            )}
           </div>
         )}
       </CardContent>
@@ -200,6 +221,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 
 function AccountRow({
   account: c,
+  prefix,
+  isolated,
   readings: { reading, older },
   check,
   reserve,
@@ -209,6 +232,9 @@ function AccountRow({
   onOpen,
 }: {
   account: Credential
+  /** Its model prefix, and whether that isolates it from the shared pool. */
+  prefix?: string
+  isolated: boolean
   readings: ReturnType<typeof accountReadings>
   /** The account's last limit check, while checks are on. */
   check?: LimitCheck
@@ -247,6 +273,7 @@ function AccountRow({
           >
             {accountName(c)}
           </button>
+          {prefix && <PrefixBadge prefix={prefix} isolated={isolated} />}
           <span className="shrink-0 text-xs text-muted-foreground capitalize">
             {[providerLabel(c.provider), c.id_token?.plan_type].filter(Boolean).join(' · ')}
           </span>

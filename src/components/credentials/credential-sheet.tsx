@@ -21,8 +21,8 @@ import { consoleApi, mgmt } from '@/lib/api'
 import { fmtAgo, fmtBytes, fmtDateTime } from '@/lib/format'
 import { accountReadings } from '@/lib/limits'
 import { providerLabel } from '@/lib/providers'
-import { queries } from '@/lib/queries'
-import type { Credential, OrderPlacement, OrderStatus } from '@/lib/types'
+import { queries, useMythosToggle } from '@/lib/queries'
+import type { Credential, MythosStatus, OrderPlacement, OrderStatus } from '@/lib/types'
 import { SignInAgainDialog } from './add-credential-dialog'
 import {
   STATE_META,
@@ -47,6 +47,8 @@ import {
 } from './lib'
 import { AccountRequests } from './account-requests'
 import { LimitReset } from './limit-reset'
+import { useIsolation } from '@/lib/isolation'
+import { PrefixBadge } from './prefix'
 import { Countdown } from './status'
 
 export function CredentialSheet({
@@ -111,6 +113,9 @@ function SheetBody({
   const checks = useQuery(queries.limitChecks()).data
   const checkedAt = checks?.enabled ? checks.accounts[c.name]?.okAt : undefined
   const signals = Object.entries(reading?.signals ?? {})
+  const iso = useIsolation()
+  const prefix = iso.prefixOf(c.name)
+  const isolated = iso.isolated(c.name)
   // The list endpoint doesn't echo prefix/proxy_url, so read them from the file; only those two fields are kept.
   const fileFields = useQuery({
     queryKey: ['mgmt', 'credentials', 'file-fields', c.name],
@@ -134,6 +139,12 @@ function SheetBody({
             {hold && !hold.overridden ? holdLabel(hold) : meta.label}
           </span>
           <span className="text-muted-foreground capitalize">{[providerLabel(c.provider), c.id_token?.plan_type].filter(Boolean).join(' · ')}</span>
+          {prefix && (
+            <span className="inline-flex items-center gap-2">
+              <PrefixBadge prefix={prefix} isolated={isolated} />
+              {isolated && <span className="text-xs text-muted-foreground">Isolated from the shared pool</span>}
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="mr-1 flex items-center gap-2 text-sm">
@@ -312,6 +323,8 @@ function SheetBody({
           </Section>
         )}
 
+        {c.provider === 'claude' && c.account_type !== 'api_key' && <MythosSection credential={c} prefix={isolated ? prefix : undefined} />}
+
         <Section title="Settings">
           {fileFields.isPending ? (
             <div className="space-y-3">
@@ -341,6 +354,87 @@ function SheetBody({
         </Section>
       </div>
     </>
+  )
+}
+
+/**
+ * Mythos access for a Claude account in Anthropic's Cyber Verification Program: the console adds the
+ * Mythos models to CPA's model list and excludes them on every other Claude account (server/mythos.ts).
+ */
+function MythosSection({ credential: c, prefix }: { credential: Credential; prefix?: string }) {
+  const mythos = useQuery(queries.mythos())
+  const toggle = useMythosToggle()
+  const status = mythos.data
+  const on = toggle.isPending ? toggle.variables.enabled : !!status?.accounts.includes(c.name)
+  const others = status ? status.accounts.filter((n) => n !== c.name).length : 0
+  return (
+    <Section title="Mythos access">
+      <label className="flex items-start justify-between gap-4">
+        <span className="space-y-1">
+          <span className="block text-sm">This account can use Mythos</span>
+          <span className="block text-xs leading-relaxed text-muted-foreground">
+            For accounts in Anthropic's Cyber Verification Program. Adds Claude Mythos 5, 5.1 and 5.2 to CLIProxyAPI's model list, and excludes them on
+            every other Claude account so Mythos requests only reach accounts that have access.
+          </span>
+        </span>
+        <Switch
+          className="mt-0.5"
+          checked={on}
+          disabled={!status || toggle.isPending}
+          onCheckedChange={(enabled) => toggle.mutate({ name: c.name, enabled })}
+          aria-label="Mythos access"
+        />
+      </label>
+      {status && <MythosNote status={status} name={c.name} on={on} others={others} prefix={prefix} />}
+    </Section>
+  )
+}
+
+function MythosNote({ status, name, on, others, prefix }: { status: MythosStatus; name: string; on: boolean; others: number; prefix?: string }) {
+  const { catalog } = status
+  if (catalog.custom) {
+    return (
+      <Alert>
+        <AlertTriangleIcon className="text-warning" />
+        <AlertTitle>Model list set by hand</AlertTitle>
+        <AlertDescription>
+          <p>
+            <code className="font-mono text-xs break-all">models.catalog</code> points at <code className="font-mono text-xs break-all">{catalog.custom}</code>,
+            so the console leaves CLIProxyAPI's model list alone and Mythos isn't in it. Clear it in{' '}
+            <Link to="/settings" search={{ section: 'yaml' }} className="text-link hover:underline">
+              Settings › Config file
+            </Link>{' '}
+            to let the console manage it.
+          </p>
+        </AlertDescription>
+      </Alert>
+    )
+  }
+  if (on && catalog.error) {
+    return (
+      <Alert>
+        <AlertTriangleIcon className="text-warning" />
+        <AlertTitle>{catalog.updatedAt ? 'Model list not refreshed' : 'Mythos not listed yet'}</AlertTitle>
+        <AlertDescription>
+          {catalog.error}. {catalog.updatedAt ? `The copy from ${fmtAgo(catalog.updatedAt)} stays in use. ` : ''}The console tries again in a few minutes.
+        </AlertDescription>
+      </Alert>
+    )
+  }
+  if (!on && status.excluded.includes(name)) {
+    return <p className="text-xs text-muted-foreground">Mythos is excluded here because another Claude account has access.</p>
+  }
+  if (!on) return null
+  return (
+    <p className="text-xs text-muted-foreground">
+      {catalog.managed && catalog.updatedAt ? `Model list updated ${fmtAgo(catalog.updatedAt)}. ` : ''}
+      {others > 0 ? `${others} other account${others === 1 ? ' has' : 's have'} access too. ` : ''}
+      {prefix && (
+        <>
+          Clients reach it as <code className="font-mono">{prefix}/claude-mythos-5</code>.
+        </>
+      )}
+    </p>
   )
 }
 

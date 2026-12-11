@@ -15,6 +15,8 @@ export const paths = {
   auths: path.join(data, 'auths'),
   state: path.join(data, 'console.json'),
   usageDb: path.join(data, 'usage.db'),
+  /** The model catalog the console points CPA's models.catalog at while an account has Mythos access (mythos.ts). */
+  catalog: path.join(data, 'models.json'),
 }
 
 export const env = {
@@ -30,6 +32,8 @@ export const env = {
   service: process.env.CPA_CONSOLE_SERVICE === '1',
   /** Turns off updating the console from its UI: the button is hidden and the endpoints refuse. */
   updateDisabled: ['1', 'true'].includes(process.env.CPA_CONSOLE_DISABLE_UPDATE ?? ''),
+  /** Where the Mythos catalog's base comes from instead of CPA's official models.json (comma-separated, tried in order). */
+  modelsUrls: process.env.CPA_CONSOLE_MODELS_URL?.split(',').map((u) => u.trim()).filter(Boolean),
 }
 
 export const CPA_REPO = 'router-for-me/CLIProxyAPI'

@@ -217,25 +217,33 @@ export async function applyOrder(files: Listed[], readings: Record<string, Limit
     }
   }
 
+  /** Gives an account its own priority back and stops managing it. */
+  const restore = async (f: Listed) => {
+    const row = tracked.get(f.name)
+    if (!row) return
+    await attempt(f.name, async () => {
+      if (listedPriority(f) !== row.original) await setPriority(f.name, row.original)
+      removeRow.run(f.name)
+    })
+  }
+
   if (!orderActive()) {
     placements = {}
-    for (const f of files) {
-      const row = tracked.get(f.name)
-      if (!row) continue
-      await attempt(f.name, async () => {
-        if (listedPriority(f) !== row.original) await setPriority(f.name, row.original)
-        removeRow.run(f.name)
-      })
-    }
+    for (const f of files) await restore(f)
     return
   }
+
+  // Isolated accounts only serve their own model prefix, so their place in the shared order means
+  // nothing: they keep (or get back) their own priority.
+  for (const f of files) if (f.isolated && orderManages(f.provider ?? '')) await restore(f)
 
   const limits = reserveLimits()
   const overrides = reserveStatus().accounts
   const next: Record<string, OrderPlacement> = {}
   for (const provider of PROVIDERS) {
     // Disabled accounts (by the user or the reserve) take no traffic, so they keep whatever they have.
-    const accounts = files.filter((f) => f.provider === provider && !f.disabled).map((f): Ranked => {
+    // Isolated ones were restored above.
+    const accounts = files.filter((f) => f.provider === provider && !f.disabled && !f.isolated).map((f): Ranked => {
       const current = listedPriority(f)
       let row = tracked.get(f.name)
       if (!row) {

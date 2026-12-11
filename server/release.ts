@@ -66,18 +66,22 @@ export async function applyRelease(files: ListedCredential[], readings: Record<s
       // Disabled after it was released: by the user, so theirs.
       else removeRow(f.name)
     }
-    const others = accounts.filter((f) => !tracked.get(f.name)?.released && availability(f as PoolAccount, held(f), now).state === 'available')
+    // Isolated accounts only serve their own prefix: they neither keep the shared pool going nor get released for it.
+    const shared = accounts.filter((f) => !f.isolated)
+    const others = shared.filter((f) => !tracked.get(f.name)?.released && availability(f as PoolAccount, held(f), now).state === 'available')
     if (others.length) availableSince.set(provider, availableSince.get(provider) ?? now)
     else availableSince.delete(provider)
 
     for (const f of released) {
-      if (on && !(others.length && now - availableSince.get(provider)! >= STABLE_MS)) continue
-      await attempt(f.name, () => hold(f, tracked.get(f.name)!, readings[f.name], now, on ? ': another account is available again' : ''))
+      // One isolated since its release can't help the shared pool: held again at once.
+      if (on && !f.isolated && !(others.length && now - availableSince.get(provider)! >= STABLE_MS)) continue
+      const why = !on ? '' : f.isolated ? ': it only serves its own model prefix' : ': another account is available again'
+      await attempt(f.name, () => hold(f, tracked.get(f.name)!, readings[f.name], now, why))
     }
     // One released account per provider at a time, even once it runs out too, so an outage can't
     // drain several owners' reserves. And only holds count: accounts merely cooling down or failing
     // come back on their own.
-    const holds = accounts.some((f) => held(f))
+    const holds = shared.some((f) => held(f))
     const empty = on && !others.length && !released.length && holds
     if (!empty) {
       emptySince.delete(provider)
@@ -87,7 +91,7 @@ export async function applyRelease(files: ListedCredential[], readings: Record<s
     emptySince.set(provider, emptySince.get(provider) ?? now)
     if (now - emptySince.get(provider)! < EMPTY_MS) continue
 
-    const candidates = accounts.filter((f) => {
+    const candidates = shared.filter((f) => {
       const r = held(f)
       return r?.reason === 'reserve' && !r.pending && f.disabled
     })

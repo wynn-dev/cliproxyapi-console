@@ -12,6 +12,12 @@ export interface CpaConfigSummary {
   /** routing.strategy, normalized like CPA. */
   strategy: 'round-robin' | 'weighted-round-robin' | 'fill-first'
   sessionAffinity: boolean
+  /** routing.force-model-prefix: unprefixed model names only reach credentials without a prefix. */
+  forceModelPrefix: boolean
+  /** models.catalog: CPA's model catalog source, an http(s) URL or an absolute path; empty for CPA's default. */
+  modelsCatalog: string
+  /** oauth.auth-dir: where CPA keeps the auth files. */
+  authDir: string
 }
 
 /** CPA's own reading of routing.strategy (sdk/cliproxy/service_config.go). */
@@ -47,6 +53,10 @@ export function readCpaConfig(): CpaConfigSummary | undefined {
       clientKeys: (doc.access?.['api-keys'] ?? []).filter((k: unknown) => typeof k === 'string'),
       strategy: strategyOf(doc.routing?.strategy),
       sessionAffinity: doc.routing?.['session-affinity'] === true,
+      // Top level is the spelling before config-version 8.
+      forceModelPrefix: (doc.routing?.['force-model-prefix'] ?? doc['force-model-prefix']) === true,
+      modelsCatalog: typeof doc.models?.catalog === 'string' ? doc.models.catalog.trim() : '',
+      authDir: typeof doc.oauth?.['auth-dir'] === 'string' ? doc.oauth['auth-dir'].trim() : '',
     }
     cache = { mtimeMs: stat.mtimeMs, summary }
     return summary

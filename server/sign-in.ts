@@ -2,6 +2,7 @@ import { type PoolAccount, availability } from './availability.ts'
 import { excludedModels, fableAdded } from './fable.ts'
 import type { ListedCredential } from './limits.ts'
 import { credentialFile, management, patchCredential } from './management.ts'
+import { mythosAdded } from './mythos.ts'
 import { orderManages, orderStatus } from './order.ts'
 import { removeRow, rows, saveRow, setDisabled } from './reserve.ts'
 import { db } from './usage.ts'
@@ -251,8 +252,11 @@ function keepReason(f: ListedCredential, files: ListedCredential[], tracked: Ret
   const pool = files.filter((x) => x.provider === f.provider)
   const tripped = pool.filter((x) => trippedAt.has(x.name)).length
   if (tripped >= 2 && tripped * 2 >= pool.length) return `${tripped} of ${pool.length} accounts tripped within half an hour, which looks like a problem at the provider.`
+  // Only the shared pool counts: a prefix-isolated account takes none of its requests, and one
+  // taken out itself empties nothing.
+  if (f.isolated) return
   const available = pool.filter((x) => {
-    if (x.name === f.name || holding.has(x.name)) return false
+    if (x.name === f.name || x.isolated || holding.has(x.name)) return false
     const r = tracked.get(x.name)
     return availability(x as PoolAccount, r && !r.overridden ? r : undefined, now).state === 'available'
   })
@@ -361,8 +365,10 @@ async function finish(s: Session): Promise<Outcome> {
     // Smart order owns the file's priority (Claude and Codex only).
     if (k === 'priority' && ordered) continue
     if (k === 'excluded_models') {
-      // Only the user's own entries; what the console excludes now (Fable) stays as it is.
-      const mine = (list: string[]) => list.filter((m) => !fableAdded(s.name).some((a) => a.toLowerCase() === m.toLowerCase()))
+      // Only the user's own entries; what the console excludes now (Fable, Mythos) stays as it is,
+      // and Mythos access adds its exclusion back on its own once it sees the new file.
+      const added = [...fableAdded(s.name), ...mythosAdded(s.name)].map((a) => a.toLowerCase())
+      const mine = (list: string[]) => list.filter((m) => !added.includes(m.toLowerCase()))
       const have = excludedModels(current)
       const want = mine(excludedModels({ excluded_models: v }))
       if (want.length && !mine(have).length) restored[k] = [...want, ...have]

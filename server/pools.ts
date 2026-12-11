@@ -40,14 +40,16 @@ const pooled = (provider: string) => (provider === 'claude' ? ['Weekly', 'Fable'
  * reported their limits yet count as unused. A reading without the window falls back to the `older`
  * reading for Fable, as the account's own meters do; with neither, the account is left out, unless
  * the console holds it for that window (`holds`, by label, when the hold ends), which counts it as
- * used up.
+ * used up. Isolated accounts (reached only with their own model prefix) are no shared headroom, so
+ * they are left out.
  */
 export function poolLimits(
-  accounts: { provider: string; reading?: LimitReading; older?: LimitReading; holds?: Partial<Record<string, number>> }[],
+  accounts: { provider: string; reading?: LimitReading; older?: LimitReading; holds?: Partial<Record<string, number>>; isolated?: boolean }[],
   now: number,
 ): PoolLimit[] {
   const out = new Map<string, PoolLimit>()
-  for (const { provider, reading, older, holds } of accounts) {
+  for (const { provider, reading, older, holds, isolated } of accounts) {
+    if (isolated) continue
     for (const label of pooled(provider)) {
       const key = `${provider}:${label}`
       const p = out.get(key) ?? { provider, label, accounts: 0, left: 0, unread: 0 }

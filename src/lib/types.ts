@@ -231,6 +231,31 @@ export type ReserveHold = {
   | { reason: 'signed-out'; windows: string[]; detail?: string }
 )
 
+/** Each credential's model prefix, and whether CPA forces prefixes: then a prefixed account is isolated from the shared pool. */
+export interface Isolation {
+  forceModelPrefix: boolean
+  /** By credential file name; only those with a prefix. */
+  prefixes: Record<string, string>
+}
+
+/** Mythos access per Claude account (server/mythos.ts). */
+export interface MythosStatus {
+  /** Accounts with Mythos access, by credential file name. */
+  accounts: string[]
+  /** Accounts the console excluded the Mythos models on. */
+  excluded: string[]
+  models: string[]
+  catalog: {
+    path: string
+    /** CPA's models.catalog points at the console's file. */
+    managed: boolean
+    /** models.catalog set to something else, which the console leaves alone. */
+    custom?: string
+    updatedAt?: number
+    error?: string
+  }
+}
+
 export interface OrderStatus {
   /** The setting. */
   enabled: boolean

@@ -66,6 +66,7 @@ import {
   useSetDisabled,
 } from './lib'
 import { ModelsDialog } from './models-dialog'
+import { CredentialPrefix } from './prefix'
 import { CredentialStatus } from './status'
 
 type StatusFilter = 'all' | CredState | 'reserved' | 'signed-out'
@@ -124,6 +125,7 @@ function buildColumns(h: React.RefObject<Handlers>): ColumnDef<Credential>[] {
         <div className="min-w-0 space-y-0.5">
           <div className="flex min-w-0 items-baseline gap-2">
             <span className="truncate font-medium">{accountName(c)}</span>
+            <CredentialPrefix name={c.name} />
             <span className="shrink-0 text-xs text-muted-foreground capitalize">
               {[providerLabel(c.provider), c.id_token?.plan_type].filter(Boolean).join(' · ')}
             </span>

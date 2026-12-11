@@ -27,6 +27,8 @@ export interface ConsoleState {
   shownGauges?: string[]
   /** What the user pays for their plans, USD per month, for the share card. */
   planPrice?: number
+  /** Claude accounts with Mythos access, by credential file name (mythos.ts). Every other Claude account has the Mythos models excluded. */
+  mythos?: string[]
   /** Upstream API keys the console tracks, by keyId (a hash, so the keys stay in config.yaml only). */
   apiKeys?: Record<string, ApiKeyMark>
 }

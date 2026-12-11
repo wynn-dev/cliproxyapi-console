@@ -52,12 +52,19 @@ export const RESERVE_WINDOWS: Partial<Record<string, ReserveWindow>> = { '5h': '
 
 const CLAUDE_LABELS: Record<string, string> = { '5h': '5h', '7d': 'Weekly', '7d_oi': 'Fable' }
 
-function windowLabel(minutes: number | undefined, slot: string) {
-  if (!minutes) return slot === 'primary' ? '5h' : 'Weekly'
+function windowLabel(minutes: number) {
   if (Math.abs(minutes - 10_080) < 60) return 'Weekly'
   if (minutes % 1440 === 0) return `${minutes / 1440}d`
   return minutes >= 60 ? `${Math.round(minutes / 60)}h` : `${minutes}m`
 }
+
+/**
+ * Whether a window is shared by every model on the account, rather than scoped to one model or
+ * group (Claude's Fable, Codex's additional per-model limits). Shared windows come only from the
+ * newest reading; model-scoped ones may be kept from an older reading when the newest lacks them.
+ */
+export const isSharedWindow = (provider: string, id: string) =>
+  provider === 'claude' ? id === '5h' || id === '7d' : provider === 'codex' ? id.startsWith(':') : false
 
 const titleCase = (s: string) => s.replace(/(^|-)([a-z])/g, (_, sep: string, c: string) => (sep ? ' ' : '') + c.toUpperCase())
 
@@ -120,22 +127,31 @@ export function limitWindows(provider: string, reading: LimitReading | undefined
       })
     }
   } else if (provider === 'codex') {
-    const windows: { scope: string; slot: string }[] = []
+    const windows: { scope: string; slot: string; minutes: number; used: number; resetAt?: number; resetAfter?: number }[] = []
     for (const k of Object.keys(s)) {
       const m = /^x-codex-(?:(.+)-)?(primary|secondary)-used-percent$/.exec(k)
-      if (m) windows.push({ scope: m[1] ?? '', slot: m[2] })
-    }
-    windows.sort((a, b) => a.scope.localeCompare(b.scope) || a.slot.localeCompare(b.slot))
-    for (const { scope, slot } of windows) {
+      if (!m) continue
+      const [scope, slot] = [m[1] ?? '', m[2]]
       const base = `x-codex-${scope ? `${scope}-` : ''}${slot}-`
       const used = num(s[`${base}used-percent`])
-      if (used === undefined) continue
-      const resetAt = num(s[`${base}reset-at`])
-      const resetAfter = num(s[`${base}reset-after-seconds`])
-      const label = windowLabel(num(s[`${base}window-minutes`]), slot)
+      const minutes = num(s[`${base}window-minutes`])
+      // Plans with a single limit leave the unused slot at 0 minutes (and 0% / 0s); skip it instead of inventing one.
+      if (used === undefined || minutes === undefined || minutes <= 0) continue
+      windows.push({
+        scope,
+        slot,
+        minutes,
+        used,
+        resetAt: num(s[`${base}reset-at`]),
+        resetAfter: num(s[`${base}reset-after-seconds`]),
+      })
+    }
+    windows.sort((a, b) => a.scope.localeCompare(b.scope) || a.minutes - b.minutes || a.slot.localeCompare(b.slot))
+    for (const { scope, minutes, used, resetAt, resetAfter } of windows) {
+      const label = windowLabel(minutes)
       const name = scope && (s[`x-codex-${scope}-limit-name`] || titleCase(scope.replace(/^additional-/, '')))
       add({
-        id: `${scope}:${slot}`,
+        id: `${scope}:${label.toLowerCase()}`,
         label: name ? `${name} · ${label}` : label,
         used: used / 100,
         resetsAt: resetAt ? resetAt * 1000 : resetAfter !== undefined ? observedAt + resetAfter * 1000 : undefined,

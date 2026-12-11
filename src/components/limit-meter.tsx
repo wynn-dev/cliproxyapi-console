@@ -4,7 +4,7 @@ import { holdLabel, reserveHold } from '@/components/credentials/lib'
 import { showLimitChart, type LimitChartRequest } from '@/components/limit-history/link'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { fmtAgo, fmtWhen } from '@/lib/format'
-import { RESERVE_WINDOWS, gaugeKey, limitWindows, type LimitReading, type LimitWindow, type PoolLimit } from '@/lib/limits'
+import { RESERVE_WINDOWS, gaugeKey, isSharedWindow, limitWindows, type LimitReading, type LimitWindow, type PoolLimit } from '@/lib/limits'
 import { providerLabel } from '@/lib/providers'
 import { queries } from '@/lib/queries'
 import type { AgyStatus, Credential, ReserveStatus } from '@/lib/types'
@@ -18,17 +18,10 @@ function fmtUntil(ms: number) {
   return h ? `${h}h ${m % 60}m` : `${m}m`
 }
 
-/**
- * Limits every model shares. A reading can lack the others (a limit check has Fable only when the
- * provider's answer lists it), which then come from an older reading. The stored reading already
- * keeps the last Fable window known (FABLE_READ_AT), with its own time.
- */
-const SHARED_WINDOWS = new Set(['5h', '7d', ':primary', ':secondary'])
-
 /** An account's limits: those of its newest reading, and model-scoped ones kept from an older one. */
 export function accountWindows(provider: string, reading: LimitReading | undefined, older: LimitReading | undefined, now: number) {
   const fresh = limitWindows(provider, reading, now)
-  const kept = limitWindows(provider, older, now).filter((w) => !SHARED_WINDOWS.has(w.id) && !fresh.some((f) => f.id === w.id))
+  const kept = limitWindows(provider, older, now).filter((w) => !isSharedWindow(provider, w.id) && !fresh.some((f) => f.id === w.id))
   return { fresh, kept }
 }
 

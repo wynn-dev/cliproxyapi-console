@@ -97,15 +97,15 @@ fs.writeFileSync(path.join(data, 'console.json'), JSON.stringify({ managementKey
 // Codex has no mock here, which is said once on loading.
 mock.method(console, 'error', () => {})
 mock.method(console, 'log', () => {})
-const { claudeSignals, limitCheckStatus, useLimitReset } = await import('../server/limit-checks.ts')
+const { claudeSignals, codexSignals, limitCheckStatus, useLimitReset } = await import('../server/limit-checks.ts')
 const { fableResetStatus, resetStatus } = await import('../server/limit-resets.ts')
 const { limitReadings, saveReading } = await import('../server/limits.ts')
-const { applyReserve, reserveStatus } = await import('../server/reserve.ts')
+const { applyReserve, reserveStatus, shortfall } = await import('../server/reserve.ts')
 const { applyFable, fableStatus } = await import('../server/fable.ts')
 const { updateState } = await import('../server/state.ts')
 const { supervisor } = await import('../server/supervisor.ts')
 const { db } = await import('../server/usage.ts')
-const { accountReadings, limitWindows, poolLimits } = await import('../src/lib/limits.ts')
+const { accountReadings, isSharedWindow, limitWindows, poolLimits } = await import('../src/lib/limits.ts')
 
 supervisor.state = 'running'
 supervisor.port = Number(new URL(cpaUrl).port)
@@ -764,5 +764,68 @@ describe('a reading without the Fable window', () => {
       [fable()?.used, fable()?.level, fable()?.resetsAt, fable()?.observedAt],
       [0.97, 'exhausted', Number(fableReset) * 1000, now - 5 * 60_000],
     )
+  })
+})
+
+describe('Codex limit windows', () => {
+  const now = Date.parse('2026-12-11T22:00:00Z')
+
+  test('skips a 0-minute secondary slot and labels windows by minutes, not slot', () => {
+    // Live Codex Pro reading: one weekly window in primary, empty 0-minute secondary.
+    const weeklyOnly = {
+      observed_at: iso(now),
+      signals: {
+        'X-Codex-Plan-Type': 'pro',
+        'X-Codex-Primary-Window-Minutes': '10080',
+        'X-Codex-Primary-Reset-After-Seconds': '599433',
+        'X-Codex-Primary-Used-Percent': '0',
+        'X-Codex-Secondary-Window-Minutes': '0',
+        'X-Codex-Secondary-Reset-After-Seconds': '0',
+        'X-Codex-Secondary-Used-Percent': '0',
+      },
+    }
+    assert.deepEqual(limitWindows('codex', weeklyOnly, now), [
+      { id: ':weekly', label: 'Weekly', used: 0, left: 1, resetsAt: now + 599433 * 1000, reset: false, level: 'ok' },
+    ])
+    // Counts as the Codex Weekly pool and reserve window, with no 5h invented or kept from older readings.
+    assert.equal(poolLimits([{ provider: 'codex', reading: weeklyOnly }], now).find((p) => p.provider === 'codex' && p.label === 'Weekly')?.left, 1)
+    assert.deepEqual(
+      shortfall('codex', { observed_at: iso(now), signals: { ...weeklyOnly.signals, 'X-Codex-Primary-Used-Percent': '95' } }, { '5h': 10, weekly: 10 }, now),
+      { short: { windows: ['weekly'], until: now + 599433 * 1000 }, seen: new Set(['weekly']) },
+    )
+    assert.deepEqual([isSharedWindow('codex', ':5h'), isSharedWindow('codex', ':weekly'), isSharedWindow('codex', 'bengalfox:weekly')], [true, true, false])
+
+    // Same weekly-only shape from Codex's usage endpoint skips the 0-second secondary slot.
+    const checked = codexSignals(
+      {
+        rate_limit: {
+          primary_window: { used_percent: 0, limit_window_seconds: 604800, reset_after_seconds: 599433 },
+          secondary_window: { used_percent: 0, limit_window_seconds: 0, reset_after_seconds: 0 },
+        },
+      },
+      now,
+    )
+    assert.equal(typeof checked, 'object')
+    assert.deepEqual(
+      limitWindows('codex', { observed_at: iso(now), signals: checked as Record<string, string> }, now).map((w) => [w.id, w.label]),
+      [[':weekly', 'Weekly']],
+    )
+
+    // Classic 5h primary + weekly secondary reading still yields 5h then Weekly as before.
+    const classic = {
+      observed_at: iso(now),
+      signals: {
+        'X-Codex-Primary-Window-Minutes': '300',
+        'X-Codex-Primary-Reset-After-Seconds': '7200',
+        'X-Codex-Primary-Used-Percent': '30',
+        'X-Codex-Secondary-Window-Minutes': '10080',
+        'X-Codex-Secondary-Reset-After-Seconds': '259200',
+        'X-Codex-Secondary-Used-Percent': '60',
+      },
+    }
+    assert.deepEqual(limitWindows('codex', classic, now), [
+      { id: ':5h', label: '5h', used: 0.3, left: 0.7, resetsAt: now + 7200 * 1000, reset: false, level: 'ok' },
+      { id: ':weekly', label: 'Weekly', used: 0.6, left: 0.4, resetsAt: now + 259200 * 1000, reset: false, level: 'ok' },
+    ])
   })
 })

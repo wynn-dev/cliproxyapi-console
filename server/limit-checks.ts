@@ -220,38 +220,43 @@ export function claudeSignals(body: unknown, now: number): Record<string, string
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
 /**
- * Codex's usage response as the `x-codex-*` headers it stands for, or why it can't be used. The main
- * 5-hour window is required. Reset times are stored as absolute times only. Extra limits (a model
- * with its own allowance) are named after their metered feature, as in the headers (`codex_bengalfox`
- * there is `x-codex-bengalfox-*`), and an invalid one is left out.
+ * Codex's usage response as the `x-codex-*` headers it stands for, or why it can't be used. At
+ * least one main limit window is required; empty slots (0-minute span) are skipped. Reset times
+ * are stored as absolute times only. Extra limits (a model with its own allowance) are named after
+ * their metered feature, as in the headers (`codex_bengalfox` there is `x-codex-bengalfox-*`),
+ * and an invalid one is left out.
  */
 export function codexSignals(body: unknown, now: number): Record<string, string> | string {
   const b = obj(body) ?? {}
   const window = (prefix: string, slot: string, w: Record<string, unknown> | undefined) => {
-    const used = percent(num(w?.used_percent))
-    const label = slot === 'primary' ? '5-hour' : 'weekly'
-    if (!w || used === undefined) return `no valid ${label} usage`
-    const after = num(w.reset_after_seconds)
-    const reset = unixSeconds(w.reset_at) ?? (after !== undefined && after >= 0 ? Math.floor(now / 1000 + after) : undefined)
-    if (!plausibleReset(reset, now)) return `no valid ${label} reset time`
+    if (!w) return `no valid ${slot} usage`
     const seconds = num(w.limit_window_seconds)
     const minutes = num(w.window_minutes) ?? (seconds !== undefined ? Math.round(seconds / 60) : undefined)
+    // Plans with one window can leave the unused slot at 0 minutes: not an error, just absent.
+    if (minutes !== undefined && minutes <= 0) return {}
+    if (minutes === undefined) return `no valid ${slot} window`
+    const used = percent(num(w.used_percent))
+    if (used === undefined) return `no valid ${slot} usage`
+    const after = num(w.reset_after_seconds)
+    const resetAt = unixSeconds(w.reset_at)
+    const reset = (resetAt && resetAt > 0 ? resetAt : undefined) ?? (after !== undefined && after >= 0 ? Math.floor(now / 1000 + after) : undefined)
+    if (!plausibleReset(reset, now)) return `no valid ${slot} reset time`
     return {
       [`${prefix}${slot}-used-percent`]: String(used),
       [`${prefix}${slot}-reset-at`]: String(reset),
-      ...(minutes && minutes > 0 ? { [`${prefix}${slot}-window-minutes`]: String(minutes) } : {}),
+      [`${prefix}${slot}-window-minutes`]: String(minutes),
     }
   }
   const windows = (prefix: string, rate: Record<string, unknown> | undefined) =>
     ['primary', 'secondary'].map((slot) => (rate?.[`${slot}_window`] ?? rate?.[slot]) == null ? {} : window(prefix, slot, obj(rate?.[`${slot}_window`] ?? rate?.[slot])))
 
   const rate = obj(b.rate_limit)
-  if (!obj(rate?.primary_window ?? rate?.primary)) return 'The answer had no 5-hour usage'
   const out: Record<string, string> = {}
   for (const w of windows('x-codex-', rate)) {
     if (typeof w === 'string') return `The answer had ${w}`
     Object.assign(out, w)
   }
+  if (!Object.keys(out).length) return 'The answer had no usage limits'
   const extra = Array.isArray(b.additional_rate_limits) ? b.additional_rate_limits : Object.values(obj(b.additional_rate_limits) ?? {})
   for (const a of extra.map(obj)) {
     const name = typeof a?.limit_name === 'string' ? a.limit_name : ''

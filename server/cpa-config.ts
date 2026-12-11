@@ -87,6 +87,13 @@ access:
     - ${q(generateClientKey())}
 oauth:
   auth-dir: ${q(paths.auths)}
+  model-alias:
+    antigravity:
+      # agy's built-in web search calls gemini-3.1-flash-lite-preview; Antigravity serves web search
+      # on gemini-3.5-flash-lite.
+      - name: "gemini-3.5-flash-lite"
+        alias: "gemini-3.1-flash-lite-preview"
+        fork: true
 routing:
   # Prompt caches belong to one account: stay on an account until it runs out, and keep each
   # session where it started.

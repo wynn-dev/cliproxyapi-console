@@ -72,7 +72,9 @@ fill in the form.
 
 Clients then connect straight to CPA, e.g. `http://<server>:8317/v1`, using the client key shown on the Overview page.
 The Connect page has ready-to-run setup for Claude Code, Codex, the Antigravity CLI and other clients, with the address and key of your choice
-filled in, and checks from your browser that both work.
+filled in, and checks from your browser that both work. For Codex it gives one command that adds the proxy to
+`~/.codex/config.toml` and keeps your other settings, so plain `codex` uses it; removing the `model_provider` line goes
+back to your ChatGPT account.
 
 ### Gemini subscriptions
 
@@ -134,7 +136,7 @@ Claude Code (`--scope user` adds it for every project):
 claude mcp add --scope user --transport http cpa-limits http://<console-host>:8320/console/mcp --header "Authorization: Bearer <client key>"
 ```
 
-Codex, in `~/.codex/config.toml` (it applies with `--profile cliproxy` too):
+Codex, at the end of `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.cpa-limits]

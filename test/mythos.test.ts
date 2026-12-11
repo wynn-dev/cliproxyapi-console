@@ -173,6 +173,15 @@ describe('the merged catalog', () => {
     assert.throws(() => mergeCatalog({ claude: [{ id: ' ' }] }), /without an id/)
   })
 
+  test('restarting with a Mythos-free catalog on disk keeps Claude models without a description', async () => {
+    writeConfig(config(paths.catalog))
+    fs.writeFileSync(paths.catalog, `${JSON.stringify(mergeCatalog(upstream, { mythos: false }), null, 2)}\n`)
+    cpa.refreshes = 0
+    await applyMythos([{ name: 'plain.json', provider: 'claude', modtime: 't0' }] as never, Date.now(), false)
+    assert.deepEqual(ids(onDisk()), upstream.claude.map((m) => m.id))
+    assert.equal(cpa.refreshes, 0)
+  })
+
   test('is written whole, and a failed refresh keeps the last file', async () => {
     await refreshCatalog()
     assert.ok(ids(onDisk()).includes('claude-mythos-5-2'))
@@ -280,6 +289,7 @@ describe('Mythos access', () => {
     try {
       await setMythos('cyber.json', false)
       assert.equal(ids(onDisk()).includes('claude-mythos-5'), false)
+      assert.ok(ids(onDisk()).includes('claude-sonnet-4-6'))
       assert.equal(onDisk()['codex-team'][0].id, 'gpt-6.3-astra')
       assert.deepEqual(excluded('plain.json'), ['claude-haiku-*'])
 
@@ -289,6 +299,7 @@ describe('Mythos access', () => {
       const withoutCyber = cpa.files.filter((f) => f.name !== 'cyber.json')
       await applyMythos(withoutCyber as never)
       assert.equal(ids(onDisk()).includes('claude-mythos-5'), false)
+      assert.ok(ids(onDisk()).includes('claude-sonnet-4-6'))
       assert.deepEqual(excluded('plain.json'), ['claude-haiku-*'])
     } finally {
       cpa.upstreamStatus = 200

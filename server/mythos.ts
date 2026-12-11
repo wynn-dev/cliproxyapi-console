@@ -154,7 +154,7 @@ export function mergeCatalog(upstream: unknown, { mythos = true } = {}): Catalog
 // --- The catalog file ----------------------------------------------------------------------------
 
 const MYTHOS_DESCRIPTIONS = new Map(MYTHOS_MODELS.map((m) => [m.id.toLowerCase(), m.description]))
-const isInjectedMythos = (m: ModelEntry) => MYTHOS_DESCRIPTIONS.get(m.id.trim().toLowerCase()) === m.description
+const isInjectedMythos = (m: ModelEntry) => typeof m.description === 'string' && MYTHOS_DESCRIPTIONS.get(m.id.trim().toLowerCase()) === m.description
 
 const catalog = {
   /** The last successful refresh (ms); a file from before a restart counts from its mtime. */

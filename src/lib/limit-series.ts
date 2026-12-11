@@ -169,7 +169,8 @@ export function limitSeries(samples: LimitSample[], providers: Map<string, strin
   const groups = new Map<string, LimitSample[]>()
   for (const s of samples) {
     if (s.window === 'account' || !providers.has(s.name)) continue
-    const key = `${s.name}\n${s.window}`
+    // Group by label so history stays one series if a provider moves a window between slots/ids (e.g. Codex Weekly).
+    const key = `${s.name}\n${s.label || s.window}`
     const rows = groups.get(key)
     if (rows) rows.push(s)
     else groups.set(key, [s])

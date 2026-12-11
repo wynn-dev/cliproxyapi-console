@@ -11,7 +11,7 @@ import { db, onUsageRecords, retentionCutoff } from './usage.ts'
  * written right away. A change held back waits in memory: it is written once the gap has passed or
  * when the console shuts down, so only a crash loses it. Rows are kept as long as usage records.
  *
- * `window_id` is limitWindows' id (`5h`, `7d`, `7d_oi` for Claude, `:primary`, `<scope>:secondary`
+ * `window_id` is limitWindows' id (`5h`, `7d`, `7d_oi` for Claude, `:5h`, `:weekly`, `<scope>:weekly`
  * for Codex), or `account` for account-wide signals (extra usage, credits) kept as JSON in `status`.
  */
 db.exec(`
@@ -45,9 +45,9 @@ interface Sample {
 }
 
 const sameReset = (a: Sample, b: Sample) => a.resetsAt === b.resetsAt || Math.abs((a.resetsAt ?? 0) - (b.resetsAt ?? 0)) < RESET_SLACK_MS
-const same = (a: Sample, b: Sample) => a.used === b.used && a.status === b.status && sameReset(a, b)
+const same = (a: Sample, b: Sample) => a.label === b.label && a.used === b.used && a.status === b.status && sameReset(a, b)
 /** Events worth their exact time: a window changing level or starting over. Account signals can creep, so they wait. */
-const urgent = (a: Sample, b: Sample) => b.used !== null && (a.status !== b.status || !sameReset(a, b))
+const urgent = (a: Sample, b: Sample) => b.used !== null && (a.label !== b.label || a.status !== b.status || !sameReset(a, b))
 
 function samples(provider: string, reading: LimitReading, at: number) {
   const out = new Map<string, Sample>()
@@ -238,9 +238,11 @@ export function limitHistory(from: number, to: number, name?: string, { previous
     .prepare(`SELECT ${cols('ts')} FROM limit_history WHERE ts >= ? AND ts < ?${byName} ORDER BY name, window_id, ts`)
     .all(from, to, ...(name ? [name] : [])) as unknown as LimitSample[]
   if (!previous) return rows
-  // SQLite fills the other (bare) columns from the row that holds MAX(ts).
+  // SQLite fills the other (bare) columns from the row that holds MAX(ts). Group by label when
+  // present so a window whose id changed (e.g. Codex switching between :primary/:secondary and :weekly)
+  // keeps one continuous track.
   const before = db
-    .prepare(`SELECT ${cols('MAX(ts)')} FROM limit_history WHERE ts < ?${byName} GROUP BY name, window_id`)
+    .prepare(`SELECT ${cols('MAX(ts)')} FROM limit_history WHERE ts < ?${byName} GROUP BY name, CASE WHEN label != '' THEN label ELSE window_id END`)
     .all(from, ...(name ? [name] : [])) as unknown as LimitSample[]
   const all = [...before, ...rows]
   return all.sort((a, b) => a.name.localeCompare(b.name) || a.window.localeCompare(b.window) || a.ts - b.ts)

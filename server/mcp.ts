@@ -4,7 +4,7 @@ import { type Availability, type PoolHold, availability, poolAvailability, turne
 import { readCpaConfig } from './cpa-config.ts'
 import { fableStatus } from './fable.ts'
 import { credentialByIndex, listedCredentials } from './limit-history.ts'
-import { type LimitReading, type LimitWindow, RESERVE_WINDOWS, limitWindows } from './limit-windows.ts'
+import { type LimitReading, type LimitWindow, RESERVE_WINDOWS, isSharedWindow, limitWindows } from './limit-windows.ts'
 import { type ListedCredential, limitReadings } from './limits.ts'
 import { management } from './management.ts'
 import { registerUsageTools } from './mcp-usage.ts'
@@ -159,8 +159,7 @@ function accountView(snap: Snapshot, c: ListedCredential): AccountView {
   const provider = c.provider ?? ''
   const { reading, older } = readingsOf(snap, c)
   const fresh = limitWindows(provider, reading, now)
-  const shared = new Set(['5h', '7d', ':primary', ':secondary'])
-  const kept = limitWindows(provider, older, now).filter((w) => !shared.has(w.id) && !fresh.some((f) => f.id === w.id))
+  const kept = limitWindows(provider, older, now).filter((w) => !isSharedWindow(provider, w.id) && !fresh.some((f) => f.id === w.id))
   const readAt = (r: LimitReading | undefined) => Date.parse(r?.observed_at ?? '') || now
   const hold = holdOf(snap, c.name)
   const row = snap.holds.get(c.name)

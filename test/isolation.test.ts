@@ -68,7 +68,7 @@ const { poolLimits } = await import('../server/pools.ts')
 const { applyFallback, keyId } = await import('../server/fallback.ts')
 const { applyRelease } = await import('../server/release.ts')
 const { applyOrder, orderStatus } = await import('../server/order.ts')
-const { allLimits, allLimitsText, providerOfModel } = await import('../server/mcp.ts')
+const { allLimits, allLimitsText, myLimits, myLimitsText, providerOfModel } = await import('../server/mcp.ts')
 const { rows, saveRow } = await import('../server/reserve.ts')
 const { updateState } = await import('../server/state.ts')
 const { supervisor } = await import('../server/supervisor.ts')
@@ -261,6 +261,25 @@ describe('MCP pool_limits', () => {
     const alias = open.accounts.find((a) => a.account === 'cyber.json')!
     assert.deepEqual([alias.prefix, alias.isolated], ['cyber', undefined])
     assert.doesNotMatch(allLimitsText(open, now), /ISOLATED/)
+  })
+
+  test('a provider with only an isolated account lists it under the Claude reserve, not as no accounts', () => {
+    const snap = {
+      now,
+      credentials: [{ name: 'cyber.json', provider: 'claude' }],
+      stored: {},
+      holds: new Map(),
+      fable: {},
+      reserve: { '5h': 5, weekly: 5, fable: 5 },
+      isolation: { forceModelPrefix: true, prefixes: { 'cyber.json': 'cyber' } },
+    }
+    const all = allLimitsText(allLimits(snap, 'claude'), now)
+    const mine = myLimitsText(myLimits(snap, [], 'claude-opus-4-6'), now)
+    for (const text of [all, mine]) {
+      assert.match(text, /account cyber\.json \[ISOLATED\]/)
+      assert.match(text, /Reserve: the console takes a Claude or Codex account out of rotation/)
+      assert.doesNotMatch(text, /No accounts\.|Antigravity/)
+    }
   })
 
   test('Mythos models run on Claude', () => {

@@ -396,12 +396,17 @@ export function myLimitsText(r: MyLimits, now: number) {
   }
   if (r.pools.length) parts.push(r.pools.map((p) => poolText(p, now)).join('\n'))
   if (r.poolAccounts?.length) parts.push(r.poolAccounts.map((a) => accountText(a, now)).join('\n\n'))
-  parts.push(reserveText(r.reserve, [...r.accounts, ...r.pools].map((x) => x.provider)))
+  parts.push(reserveText(r.reserve, [...r.accounts, ...r.pools, ...(r.poolAccounts ?? [])].map((x) => x.provider)))
   return parts.join('\n\n')
 }
 
 export function allLimitsText(r: ReturnType<typeof allLimits>, now: number) {
-  const parts = [r.pools.map((p) => poolText(p, now)).join('\n') || 'No accounts.', r.accounts.map((a) => accountText(a, now)).join('\n\n'), reserveText(r.reserve, r.pools.map((p) => p.provider))]
+  // A provider with only isolated accounts has no pool, but its accounts are still listed.
+  const parts = [
+    r.pools.map((p) => poolText(p, now)).join('\n') || (r.accounts.length ? '' : 'No accounts.'),
+    r.accounts.map((a) => accountText(a, now)).join('\n\n'),
+    reserveText(r.reserve, [...r.accounts, ...r.pools].map((x) => x.provider)),
+  ]
   return parts.filter(Boolean).join('\n\n')
 }
 

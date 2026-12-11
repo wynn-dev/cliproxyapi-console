@@ -12,9 +12,30 @@ import YAML from 'yaml'
 // account, touching only what it added itself.
 
 const fable = (id: string) => ({ id, object: 'model', owned_by: 'anthropic', type: 'claude', display_name: id })
+const astra62 = {
+  id: 'gpt-6.2-astra',
+  object: 'model',
+  created: 1794942000,
+  owned_by: 'openai',
+  type: 'openai',
+  display_name: 'GPT 6.2 Astra',
+  version: 'gpt-6.2',
+  description: 'GPT-6.2 Astra is our most capable model for your hardest projects, from start to finish.',
+  context_length: 272_000,
+  max_completion_tokens: 128_000,
+  supported_parameters: ['tools'],
+  thinking: { levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  supportedInputModalities: ['text', 'image'],
+  supportedOutputModalities: ['text'],
+  native_capabilities: { web_search: true },
+  support_configuration_update: true,
+}
 const upstream = {
   claude: [fable('claude-opus-4-6'), fable('claude-fable-5'), fable('claude-fable-5-1'), fable('claude-sonnet-4-6')],
-  codex: [{ id: 'gpt-5.5' }],
+  'codex-free': [{ id: 'gpt-6-luna' }],
+  'codex-team': [astra62, { id: 'gpt-6.2-sol' }],
+  'codex-plus': [astra62],
+  'codex-pro': [astra62],
 }
 
 // CPA's management API as Mythos access uses it, and the official catalog it is built from.
@@ -22,6 +43,7 @@ const cpa = {
   files: [] as Record<string, unknown>[],
   disk: {} as Record<string, Record<string, unknown>>,
   writes: [] as [string, unknown][],
+  refreshes: 0,
   upstream: upstream as unknown,
   upstreamStatus: 200,
 }
@@ -51,6 +73,10 @@ const server = http.createServer((req, res) => {
       writeConfig(doc)
       return answer({ status: 'ok' })
     }
+    if (route === 'POST /models/refresh') {
+      cpa.refreshes++
+      return answer({ ok: true })
+    }
     answer({ error: `no ${route}` }, 404)
   })
 })
@@ -75,7 +101,7 @@ fs.writeFileSync(path.join(data, 'console.json'), JSON.stringify({ managementKey
 mock.method(console, 'log', () => {})
 mock.method(console, 'error', () => {})
 
-const { applyMythos, mergeMythos, mythosAdded, mythosStatus, refreshCatalog, setMythos } = await import('../server/mythos.ts')
+const { applyMythos, mergeCatalog, mythosAdded, mythosStatus, refreshCatalog, setMythos } = await import('../server/mythos.ts')
 const { paths } = await import('../server/env.ts')
 const { readCpaConfig } = await import('../server/cpa-config.ts')
 const { updateState } = await import('../server/state.ts')
@@ -91,7 +117,7 @@ const excluded = (name: string) => cpa.disk[name].excluded_models ?? null
 
 describe('the merged catalog', () => {
   test('adds the three Mythos models after Fable, with its capabilities', () => {
-    const merged = mergeMythos(upstream)
+    const merged = mergeCatalog(upstream)
     assert.deepEqual(ids(merged), [
       'claude-opus-4-6',
       'claude-fable-5',
@@ -101,7 +127,6 @@ describe('the merged catalog', () => {
       'claude-mythos-5-2',
       'claude-sonnet-4-6',
     ])
-    assert.deepEqual(merged.codex, upstream.codex)
     const m = (merged.claude as Record<string, unknown>[])[4]
     assert.deepEqual(
       [m.display_name, m.owned_by, m.type, m.context_length, m.max_completion_tokens, (m.thinking as { levels: string[] }).levels],
@@ -109,18 +134,52 @@ describe('the merged catalog', () => {
     )
   })
 
+  test('adds gpt-6.3-astra where gpt-6.2-astra is listed, and drops out once upstream lists it', () => {
+    const merged = mergeCatalog(upstream, { mythos: false })
+    assert.equal(ids(merged).includes('claude-mythos-5'), false)
+    assert.deepEqual(merged['codex-free'], upstream['codex-free'])
+    for (const tier of ['codex-team', 'codex-plus', 'codex-pro'] as const) {
+      const list = merged[tier] as Record<string, unknown>[]
+      assert.equal(list[0].id, 'gpt-6.3-astra')
+      assert.equal(list[0].display_name, 'GPT 6.3 Astra')
+      assert.equal(list[0].version, 'gpt-6.3')
+      assert.deepEqual(
+        [list[0].context_length, list[0].max_completion_tokens, list[0].thinking, list[0].native_capabilities],
+        [astra62.context_length, astra62.max_completion_tokens, astra62.thinking, astra62.native_capabilities],
+      )
+    }
+
+    // Once upstream lists gpt-6.3-astra in a tier, upstream's own entry wins untouched.
+    const official = { id: 'gpt-6.3-astra', display_name: 'Official GPT 6.3 Astra', context_length: 400_000 }
+    const withUpstream = mergeCatalog({ ...upstream, 'codex-pro': [official, astra62] }, { mythos: false })
+    const pro = withUpstream['codex-pro'] as Record<string, unknown>[]
+    assert.deepEqual(pro.map((m) => m.id), ['gpt-6.3-astra', 'gpt-6.2-astra'])
+    assert.equal(pro[0], official)
+    // Tiers where upstream hasn't added it yet still get the extra.
+    assert.equal((withUpstream['codex-team'] as Record<string, unknown>[])[0].id, 'gpt-6.3-astra')
+  })
+
   test('keeps a Mythos model upstream already lists as it is', () => {
     const own = { id: 'claude-mythos-5', display_name: 'Upstream Mythos' }
-    const merged = mergeMythos({ claude: [own, fable('claude-fable-5')] })
+    const merged = mergeCatalog({ claude: [own, fable('claude-fable-5')] })
     assert.deepEqual(ids(merged), ['claude-mythos-5', 'claude-fable-5', 'claude-mythos-5-1', 'claude-mythos-5-2'])
     assert.equal(merged.claude![0], own)
   })
 
   test('refuses what CPA would refuse', () => {
-    assert.throws(() => mergeMythos([]), /not a model catalog/)
-    assert.throws(() => mergeMythos({ codex: [{ id: 'gpt-5.5' }] }), /no Claude models/)
-    assert.throws(() => mergeMythos({ claude: [{ id: 'a' }], codex: [{ id: 'x' }, { id: 'x' }] }), /codex lists x twice/)
-    assert.throws(() => mergeMythos({ claude: [{ id: ' ' }] }), /without an id/)
+    assert.throws(() => mergeCatalog([]), /not a model catalog/)
+    assert.throws(() => mergeCatalog({ codex: [{ id: 'gpt-5.5' }] }), /no Claude models/)
+    assert.throws(() => mergeCatalog({ claude: [{ id: 'a' }], codex: [{ id: 'x' }, { id: 'x' }] }), /codex lists x twice/)
+    assert.throws(() => mergeCatalog({ claude: [{ id: ' ' }] }), /without an id/)
+  })
+
+  test('restarting with a Mythos-free catalog on disk keeps Claude models without a description', async () => {
+    writeConfig(config(paths.catalog))
+    fs.writeFileSync(paths.catalog, `${JSON.stringify(mergeCatalog(upstream, { mythos: false }), null, 2)}\n`)
+    cpa.refreshes = 0
+    await applyMythos([{ name: 'plain.json', provider: 'claude', modtime: 't0' }] as never, Date.now(), false)
+    assert.deepEqual(ids(onDisk()), upstream.claude.map((m) => m.id))
+    assert.equal(cpa.refreshes, 0)
   })
 
   test('is written whole, and a failed refresh keeps the last file', async () => {
@@ -197,16 +256,54 @@ describe('Mythos access', () => {
     assert.deepEqual(cpa.writes, [['new.json', ['claude-mythos-*']]])
   })
 
-  test('off on every account: only the exclusions it added go, and the catalog setting is cleared', async () => {
+  test('off on every account: Mythos exclusions and entries go, while ahead-of-upstream models stay managed', async () => {
     await setMythos('cyber.json', true)
+    assert.ok(ids(onDisk()).includes('claude-mythos-5'))
+    cpa.refreshes = 0
     const status = await setMythos('cyber.json', false)
     assert.deepEqual(status.accounts, [])
     assert.deepEqual(status.excluded, [])
     assert.deepEqual(excluded('plain.json'), ['claude-haiku-*'])
     assert.deepEqual(excluded('fable.json'), ['claude-fable-*'])
     assert.deepEqual(excluded('own.json'), ['Claude-Mythos-*'])
-    assert.equal(readCpaConfig()?.modelsCatalog, '')
-    assert.equal(status.catalog.managed, false)
+    assert.equal(readCpaConfig()?.modelsCatalog, paths.catalog)
+    assert.equal(status.catalog.managed, true)
+    assert.equal(ids(onDisk()).includes('claude-mythos-5'), false)
+    assert.equal(onDisk()['codex-team'][0].id, 'gpt-6.3-astra')
+    assert.equal(cpa.refreshes, 1)
+  })
+
+  test('without Mythos: still builds and points at the managed catalog for ahead-of-upstream models', async () => {
+    fs.rmSync(paths.catalog, { force: true })
+    await applyMythos(cpa.files as never, Date.now(), true)
+    assert.equal(readCpaConfig()?.modelsCatalog, paths.catalog)
+    assert.equal(ids(onDisk()).includes('claude-mythos-5'), false)
+    assert.equal(onDisk()['codex-team'][0].id, 'gpt-6.3-astra')
+  })
+
+  test('turning Mythos off while upstream is down or removing the last account on poll still drops Mythos before clearing exclusions', async () => {
+    await setMythos('cyber.json', true)
+    assert.ok(ids(onDisk()).includes('claude-mythos-5'))
+    // Upstream unreachable when turning off: local catalog still drops Mythos and keeps gpt-6.3-astra.
+    cpa.upstreamStatus = 503
+    try {
+      await setMythos('cyber.json', false)
+      assert.equal(ids(onDisk()).includes('claude-mythos-5'), false)
+      assert.ok(ids(onDisk()).includes('claude-sonnet-4-6'))
+      assert.equal(onDisk()['codex-team'][0].id, 'gpt-6.3-astra')
+      assert.deepEqual(excluded('plain.json'), ['claude-haiku-*'])
+
+      // Removing the last Mythos account on the 5-second poll (wait = false) drops Mythos before clearing exclusions.
+      await setMythos('cyber.json', true)
+      assert.ok(ids(onDisk()).includes('claude-mythos-5'))
+      const withoutCyber = cpa.files.filter((f) => f.name !== 'cyber.json')
+      await applyMythos(withoutCyber as never)
+      assert.equal(ids(onDisk()).includes('claude-mythos-5'), false)
+      assert.ok(ids(onDisk()).includes('claude-sonnet-4-6'))
+      assert.deepEqual(excluded('plain.json'), ['claude-haiku-*'])
+    } finally {
+      cpa.upstreamStatus = 200
+    }
   })
 
   test('turning it on for a second account allows Mythos there, removing only its exclusion', async () => {

@@ -234,8 +234,7 @@ function LimitsMcp({ url, clientKey, initial }: { url: string; clientKey: string
       note: '~/.codex/config.toml',
       description: (
         <>
-          Add this to Codex's main settings file. It applies to plain <Code>codex</Code> and to <Code>codex --profile cliproxy</Code> alike. In Codex,{' '}
-          <Code>/mcp</Code> then lists its five tools.
+          Add this to the end of Codex's settings file. In Codex, <Code>/mcp</Code> then lists its five tools.
         </>
       ),
     },
@@ -480,19 +479,36 @@ EOF`,
 
 function Codex({ origin, clientKey, shell, setShell }: ToolProps) {
   const [choice, setChoice] = useState<'command' | 'file'>('command')
-  const profile = `model_provider = "cliproxy"
-
-[model_providers.cliproxy]
+  // The command is a Node heredoc, so PowerShell falls back to editing the file.
+  const target = choice === 'command' && shell !== 'posix' ? 'file' : choice
+  const table = `[model_providers.cliproxy]
 name = "CLIProxyAPI"
 base_url = "${origin}/v1"
 wire_api = "responses"
-http_headers = { Authorization = "Bearer ${clientKey}" }
-`
-  const write =
-    shell === 'posix'
-      ? `mkdir -p ~/.codex && cat > ~/.codex/cliproxy.config.toml <<'EOF'\n${profile}EOF`
-      : `New-Item -ItemType Directory -Force "$HOME\\.codex" | Out-Null\n[IO.File]::WriteAllText("$HOME\\.codex\\cliproxy.config.toml", @'\n${profile}'@)`
-  const file = shell === 'posix' ? '~/.codex/cliproxy.config.toml' : '%USERPROFILE%\\.codex\\cliproxy.config.toml'
+http_headers = { Authorization = "Bearer ${clientKey}" }`
+  // TOML takes top-level keys only before the first [table], so model_provider goes first and the table last.
+  // Earlier cliproxy lines are dropped first, which makes the command safe to run again.
+  const command = String.raw`node - <<'EOF'
+const fs = require('fs'), file = require('os').homedir() + '/.codex/config.toml'
+const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/) : []
+// Drop the lines an earlier run added; keep everything else.
+let top = true, ours = false, inString = false
+const rest = lines.filter((line) => {
+  const header = !inString && line.match(/^\s*\[\[?\s*([^\]#]+?)\s*\]\]?\s*(#.*)?$/)
+  if (header) {
+    top = false
+    ours = /^model_providers\s*\.\s*["']?cliproxy["']?\s*(\.|$)/.test(header[1])
+  }
+  const keep = !ours && !(top && !inString && /^\s*model_provider\s*=/.test(line))
+  if ((line.match(/"""|'''/g) || []).length % 2) inString = !inString
+  return keep
+})
+const table = ${'`'}${table}${'`'}
+fs.mkdirSync(require('path').dirname(file), { recursive: true })
+const out = ['model_provider = "cliproxy"', rest.join('\n').trim(), table].filter(Boolean)
+fs.writeFileSync(file, out.join('\n\n') + '\n')
+EOF`
+  const file = shell === 'posix' ? '~/.codex/config.toml' : '%USERPROFILE%\\.codex\\config.toml'
 
   return (
     <ol className="space-y-6">
@@ -500,45 +516,45 @@ http_headers = { Authorization = "Bearer ${clientKey}" }
         n={1}
         title="Add the proxy to Codex"
         description={
-          <>
-            Creates a Codex profile named <Code>cliproxy</Code>. Your other Codex settings and your ChatGPT sign-in stay as they are.
-          </>
+          target === 'command' ? (
+            <>
+              Run this once; running it again is safe. It points Codex at the proxy in <Code>~/.codex/config.toml</Code> and leaves your other settings,
+              MCP servers and profiles as they are.
+            </>
+          ) : (
+            <>
+              Put the first line at the top of Codex's settings file, above any <Code>[section]</Code>, and the rest at the end. If the file already
+              has a <Code>model_provider</Code> line at the top, replace it.
+            </>
+          )
         }
       >
         <Snippet
-          code={choice === 'command' ? write : profile}
+          code={target === 'command' ? command : `model_provider = "cliproxy"\n\n${table}`}
           label={
             <span className="flex min-w-0 items-center gap-3">
               <Choice
-                value={choice}
+                value={target}
                 onChange={setChoice}
-                options={[
-                  { value: 'command', label: 'Command' },
-                  { value: 'file', label: 'Profile file' },
-                ]}
+                options={[...(shell === 'posix' ? [{ value: 'command' as const, label: 'Command' }] : []), { value: 'file', label: 'File' }]}
               />
-              {choice === 'command' ? <Choice value={shell} onChange={setShell} options={SHELLS} /> : <span className="truncate font-mono">{file}</span>}
+              <Choice value={shell} onChange={setShell} options={SHELLS} />
+              {target === 'file' && <span className="truncate font-mono">{file}</span>}
             </span>
           }
         />
       </Step>
       <Step
         n={2}
-        title="Start Codex with it"
+        title="Start Codex"
         description={
-          shell === 'posix' ? (
-            <>
-              Plain <Code>codex</Code> keeps using your own account. To make the proxy the default, add <Code>alias codex='codex --profile cliproxy'</Code>{' '}
-              to <Code>~/.zshrc</Code> or <Code>~/.bashrc</Code>.
-            </>
-          ) : (
-            <>
-              Plain <Code>codex</Code> keeps using your own account.
-            </>
-          )
+          <>
+            Plain <Code>codex</Code> now runs through the proxy. To go back to your own ChatGPT account, remove the <Code>model_provider</Code> line
+            from <Code>{file}</Code>.
+          </>
         }
       >
-        <Snippet code="codex --profile cliproxy" label="Terminal" />
+        <Snippet code="codex" label="Terminal" />
       </Step>
       <Step
         n={3}

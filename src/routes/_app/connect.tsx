@@ -5,12 +5,14 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 import { CopyButton, PageHeader, StatusDot } from '@/components/common'
 import { ModelPicker, type ProxyModel } from '@/components/model-picker'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { withSearchAlias } from '@/lib/agy-search'
 import { consoleApi } from '@/lib/api'
 import { maskSecret } from '@/lib/format'
 import { generateKey } from '@/lib/keys'
@@ -598,69 +600,106 @@ function Antigravity({ origin, clientKey, shell, setShell }: ToolProps) {
         }
 
   return (
-    <ol className="space-y-6">
-      <Step
-        n={1}
-        title="Try it in a terminal"
-        description={
-          <>
-            Starts agy through the proxy with the model you pick. agy's own model names don't reach the proxy, so the model goes after{' '}
-            <Code>gemini-api://</Code>. Your Google sign-in stays the default everywhere else.
-          </>
-        }
-      >
-        <ModelPicker models={list} value={fallback || picked ? model : undefined} onChange={setModel} disabled={!list.length} className="h-8 w-64" />
-        <Snippet code={`${env}\n${start}`} label={<Choice value={shell} onChange={setShell} options={SHELLS} />} />
-      </Step>
-      <Step
-        n={2}
-        title="Use it every time"
-        description={
-          <>
-            Add both and every agy runs through the proxy: the line to agy's settings (inside its braces if the file has other settings) and the
-            lines to your shell profile. To go back to your Google sign-in, remove the settings line.
-            {shell !== 'posix' && (
-              <>
-                {' '}
-                Start agy with <Code>--model gemini-api://{model}</Code> as in step 1.
-              </>
-            )}
-          </>
-        }
-      >
-        <Snippet
-          code={keep.code}
-          label={
-            <span className="flex min-w-0 items-center gap-3">
-              <Choice
-                value={choice}
-                onChange={setChoice}
-                options={[
-                  { value: 'settings', label: 'Settings file' },
-                  { value: 'profile', label: 'Shell profile' },
-                ]}
-              />
-              <span className="truncate font-mono">{keep.file}</span>
-            </span>
+    <div className="space-y-6">
+      <SearchAliasNotice />
+      <ol className="space-y-6">
+        <Step
+          n={1}
+          title="Try it in a terminal"
+          description={
+            <>
+              Starts agy through the proxy with the model you pick. agy's own model names don't reach the proxy, so the model goes after{' '}
+              <Code>gemini-api://</Code>. Your Google sign-in stays the default everywhere else.
+            </>
+          }
+        >
+          <ModelPicker models={list} value={fallback || picked ? model : undefined} onChange={setModel} disabled={!list.length} className="h-8 w-64" />
+          <Snippet code={`${env}\n${start}`} label={<Choice value={shell} onChange={setShell} options={SHELLS} />} />
+        </Step>
+        <Step
+          n={2}
+          title="Use it every time"
+          description={
+            <>
+              Add both and every agy runs through the proxy: the line to agy's settings (inside its braces if the file has other settings) and the
+              lines to your shell profile. To go back to your Google sign-in, remove the settings line.
+              {shell !== 'posix' && (
+                <>
+                  {' '}
+                  Start agy with <Code>--model gemini-api://{model}</Code> as in step 1.
+                </>
+              )}
+            </>
+          }
+        >
+          <Snippet
+            code={keep.code}
+            label={
+              <span className="flex min-w-0 items-center gap-3">
+                <Choice
+                  value={choice}
+                  onChange={setChoice}
+                  options={[
+                    { value: 'settings', label: 'Settings file' },
+                    { value: 'profile', label: 'Shell profile' },
+                  ]}
+                />
+                <span className="truncate font-mono">{keep.file}</span>
+              </span>
+            }
+          />
+        </Step>
+        <Step
+          n={3}
+          title="Check the connection"
+          description={
+            <>
+              Send any message. It shows up on the{' '}
+              <Link to="/usage" className="text-link hover:underline">
+                Usage
+              </Link>{' '}
+              page within a few seconds. Gemini and Claude models both work, except Claude models that allow fewer than 65,536 output tokens, such as
+              Haiku 4.5. agy's <Code>/usage</Code>, <Code>/quota</Code> and <Code>/credits</Code> don't work in this mode; the Overview page shows the
+              accounts' limits instead.
+            </>
           }
         />
-      </Step>
-      <Step
-        n={3}
-        title="Check the connection"
-        description={
-          <>
-            Send any message. It shows up on the{' '}
-            <Link to="/usage" className="text-link hover:underline">
-              Usage
-            </Link>{' '}
-            page within a few seconds. Gemini and Claude models both work, except Claude models that allow fewer than 65,536 output tokens, such as
-            Haiku 4.5. agy's <Code>/usage</Code>, <Code>/quota</Code> and <Code>/credits</Code> don't work in this mode; the Overview page shows the
-            accounts' limits instead.
-          </>
-        }
-      />
-    </ol>
+      </ol>
+    </div>
+  )
+}
+
+/**
+ * Offers the alias agy's built-in web search needs, while an Antigravity account is signed in and
+ * nothing answers to gemini-3.1-flash-lite-preview yet. New installs have it from the start.
+ */
+function SearchAliasNotice() {
+  const config = useQuery(queries.config())
+  const creds = useQuery(queries.credentials())
+  const write = useConfigWrite()
+  const next = config.data ? withSearchAlias(config.data) : undefined
+  if (!next || !creds.data?.files.some((c) => c.provider === 'antigravity')) return null
+  return (
+    <Alert role="status" className="has-data-[slot=alert-action]:pr-28">
+      <AlertTitle>Web search needs a model alias</AlertTitle>
+      <AlertDescription>
+        agy's built-in web search calls <Code>gemini-3.1-flash-lite-preview</Code>, but Antigravity serves web search on{' '}
+        <Code>gemini-3.5-flash-lite</Code>. The alias sends one to the other and keeps your other aliases.
+      </AlertDescription>
+      <AlertAction>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={write.isPending}
+          onClick={() =>
+            write.mutate({ path: '/oauth/model-alias/antigravity', value: next }, { onSuccess: () => toast.success('Web search alias added') })
+          }
+        >
+          {write.isPending && <Spinner />}
+          Add alias
+        </Button>
+      </AlertAction>
+    </Alert>
   )
 }
 

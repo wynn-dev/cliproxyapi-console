@@ -153,15 +153,22 @@ export function mergeCatalog(upstream: unknown, { mythos = true } = {}): Catalog
 
 // --- The catalog file ----------------------------------------------------------------------------
 
+const MYTHOS_DESCRIPTIONS = new Map(MYTHOS_MODELS.map((m) => [m.id.toLowerCase(), m.description]))
+const isInjectedMythos = (m: ModelEntry) => MYTHOS_DESCRIPTIONS.get(m.id.trim().toLowerCase()) === m.description
+
 const catalog = {
   /** The last successful refresh (ms); a file from before a restart counts from its mtime. */
   fetchedAt: 0,
   /** Whether the file last written in this process included Mythos; undefined until checked or written. */
   withMythos: undefined as boolean | undefined,
+  /** Last upstream catalog downloaded in this process, so toggling Mythos works without hitting GitHub. */
+  lastUpstream: undefined as unknown,
   /** The last refresh attempt (ms). */
   triedAt: 0,
   error: undefined as string | undefined,
   refreshing: undefined as Promise<void> | undefined,
+  /** Whether the in-flight refresh will write Mythos models into the catalog. */
+  refreshingMythos: undefined as boolean | undefined,
 }
 
 function fileTime() {
@@ -172,15 +179,26 @@ function fileTime() {
   }
 }
 
+/** Whether the on-disk catalog currently contains our injected Mythos entries (or cannot be verified). */
+function fileHasOurMythos() {
+  if (!fs.existsSync(paths.catalog)) return false
+  try {
+    const doc = JSON.parse(fs.readFileSync(paths.catalog, 'utf8')) as unknown
+    validate(doc)
+    return doc.claude!.some(isInjectedMythos)
+  } catch {
+    return true
+  }
+}
+
 /** Whether a catalog file from before this process started is missing our extras or disagrees with `includeMythos`. */
 function fileNeedsRefresh(includeMythos: boolean) {
   try {
     const doc = JSON.parse(fs.readFileSync(paths.catalog, 'utf8')) as unknown
     validate(doc)
     const claudeIds = new Set(doc.claude!.map((m) => m.id.trim().toLowerCase()))
-    const hasMythos = MYTHOS_MODELS.some((m) => claudeIds.has(m.id.toLowerCase()))
     const hasAllMythos = MYTHOS_MODELS.every((m) => claudeIds.has(m.id.toLowerCase()))
-    if (includeMythos ? !hasAllMythos : hasMythos) return true
+    if (includeMythos ? !hasAllMythos : doc.claude!.some(isInjectedMythos)) return true
     for (const extra of EXTRA_MODELS) {
       const wantId = extra.id.toLowerCase()
       const baseId = extra.copyFrom.toLowerCase()
@@ -205,6 +223,31 @@ function writeAtomic(file: string, text: string) {
   fs.renameSync(tmp, file)
 }
 
+async function writeCatalog(merged: Catalog, includeMythos: boolean) {
+  writeAtomic(paths.catalog, `${JSON.stringify(merged, null, 2)}\n`)
+  catalog.withMythos = includeMythos
+  // CPA only re-reads a local models.catalog every 3 hours on its own; nudge it when it already points here.
+  if (isManaged(readCpaConfig()?.modelsCatalog ?? '')) {
+    await management('/models/refresh', { method: 'POST' }).catch(() => {})
+  }
+}
+
+/** Rebuilds the catalog file locally (from the last upstream copy or on-disk file) without hitting GitHub. */
+async function rewriteLocal(includeMythos: boolean) {
+  let base: unknown = catalog.lastUpstream
+  if (base === undefined) {
+    try {
+      const doc = JSON.parse(fs.readFileSync(paths.catalog, 'utf8')) as unknown
+      validate(doc)
+      base = includeMythos ? doc : { ...doc, claude: doc.claude!.filter((m) => !isInjectedMythos(m)) }
+    } catch {
+      return false
+    }
+  }
+  await writeCatalog(mergeCatalog(base, { mythos: includeMythos }), includeMythos)
+  return true
+}
+
 async function download(url: string) {
   const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { Accept: 'application/json' } })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -220,15 +263,12 @@ export async function refreshCatalog(now = Date.now(), includeMythos = true) {
   const errors: string[] = []
   for (const url of urls) {
     try {
-      const merged = mergeCatalog(await download(url), { mythos: includeMythos })
-      writeAtomic(paths.catalog, `${JSON.stringify(merged, null, 2)}\n`)
+      const raw = await download(url)
+      const merged = mergeCatalog(raw, { mythos: includeMythos })
+      catalog.lastUpstream = raw
       catalog.fetchedAt = now
-      catalog.withMythos = includeMythos
       catalog.error = undefined
-      // CPA only re-reads a local models.catalog every 3 hours on its own; nudge it when it already points here.
-      if (isManaged(readCpaConfig()?.modelsCatalog ?? '')) {
-        await management('/models/refresh', { method: 'POST' }).catch(() => {})
-      }
+      await writeCatalog(merged, includeMythos)
       return
     } catch (err) {
       errors.push((err as Error).message)
@@ -249,9 +289,18 @@ export async function ensureCatalog(now = Date.now(), wait = false, includeMytho
     wrongMode = fileNeedsRefresh(includeMythos)
     if (!wrongMode) catalog.withMythos = includeMythos
   }
-  const due = !exists || wrongMode || now - catalog.fetchedAt >= REFRESH_MS
+  const stale = !exists || now - catalog.fetchedAt >= REFRESH_MS
+  // Drop Mythos locally before any network fetch, and handle non-stale toggles locally without hitting GitHub.
+  if (wrongMode && !catalog.refreshing && (!stale || !includeMythos)) {
+    if (await rewriteLocal(includeMythos)) {
+      wrongMode = false
+      if (!stale) return
+    }
+  }
+  const due = stale || wrongMode
   const retry = !catalog.error || now - catalog.triedAt >= RETRY_MS || wait
   if (due && retry && !catalog.refreshing) {
+    catalog.refreshingMythos = includeMythos
     catalog.refreshing = refreshCatalog(now, includeMythos)
       .catch(() => {
         if (!loggedError) console.error(`Model catalog: ${catalog.error}; keeping the last model list`)
@@ -259,6 +308,7 @@ export async function ensureCatalog(now = Date.now(), wait = false, includeMytho
       })
       .finally(() => {
         catalog.refreshing = undefined
+        catalog.refreshingMythos = undefined
         if (!catalog.error) loggedError = false
       })
   }
@@ -356,7 +406,8 @@ export function applyMythos(files: ListedCredential[], now = Date.now(), wait = 
     }
     const syncCatalog = async () => {
       if (wantCatalog && !custom) {
-        if (wait) await ensureCatalog(now, true, on)
+        // When Mythos is off, await the local drop-Mythos step even on the 5s poll so exclusions never clear first.
+        if (wait || !on) await ensureCatalog(now, wait, on)
         else void ensureCatalog(now, false, on)
       }
       try {
@@ -374,7 +425,10 @@ export function applyMythos(files: ListedCredential[], now = Date.now(), wait = 
       await syncCatalog()
     } else {
       await syncCatalog()
-      await syncExclusions()
+      const stillHasMythos =
+        isManaged(readCpaConfig()?.modelsCatalog ?? '') &&
+        (catalog.refreshingMythos === true || catalog.withMythos === true || (catalog.withMythos === undefined && fileHasOurMythos()))
+      if (!stillHasMythos) await syncExclusions()
     }
   })
 }

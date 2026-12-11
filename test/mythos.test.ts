@@ -272,6 +272,29 @@ describe('Mythos access', () => {
     assert.equal(onDisk()['codex-team'][0].id, 'gpt-6.3-astra')
   })
 
+  test('turning Mythos off while upstream is down or removing the last account on poll still drops Mythos before clearing exclusions', async () => {
+    await setMythos('cyber.json', true)
+    assert.ok(ids(onDisk()).includes('claude-mythos-5'))
+    // Upstream unreachable when turning off: local catalog still drops Mythos and keeps gpt-6.3-astra.
+    cpa.upstreamStatus = 503
+    try {
+      await setMythos('cyber.json', false)
+      assert.equal(ids(onDisk()).includes('claude-mythos-5'), false)
+      assert.equal(onDisk()['codex-team'][0].id, 'gpt-6.3-astra')
+      assert.deepEqual(excluded('plain.json'), ['claude-haiku-*'])
+
+      // Removing the last Mythos account on the 5-second poll (wait = false) drops Mythos before clearing exclusions.
+      await setMythos('cyber.json', true)
+      assert.ok(ids(onDisk()).includes('claude-mythos-5'))
+      const withoutCyber = cpa.files.filter((f) => f.name !== 'cyber.json')
+      await applyMythos(withoutCyber as never)
+      assert.equal(ids(onDisk()).includes('claude-mythos-5'), false)
+      assert.deepEqual(excluded('plain.json'), ['claude-haiku-*'])
+    } finally {
+      cpa.upstreamStatus = 200
+    }
+  })
+
   test('turning it on for a second account allows Mythos there, removing only its exclusion', async () => {
     await setMythos('cyber.json', true)
     await setMythos('plain.json', true)

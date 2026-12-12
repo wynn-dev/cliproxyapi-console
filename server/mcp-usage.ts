@@ -1312,7 +1312,7 @@ export async function mcpUsageRequests(input: UsageRequestsInput, callerKey: str
       } else {
         const priceModel = r.responseModel || r.model
         const band = LONG_CONTEXT_STEPS.filter((n) => r.input > n).length
-        const v = apiValue(priceModel, tier, { uncached: uncachedInput, cacheRead: r.cached, cacheWrite: r.cacheWrite, output: r.output }, band)
+        const v = apiValue(priceModel, tier, { uncached: uncachedInput, cacheRead: r.cached, cacheWrite: r.cacheWrite, output: r.output, reasoning: r.reasoning }, band)
         valueUsd = v !== undefined ? roundUsd(v) : null
       }
     }

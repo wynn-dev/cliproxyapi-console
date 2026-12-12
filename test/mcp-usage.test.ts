@@ -619,6 +619,26 @@ describe('usage_requests', () => {
     assertNoRawKeyLeak(text, [CALLER_KEY, OTHER_KEY, SHORT_KEY])
   })
 
+  test('prices Neon low whether Antigravity returns the base name or neon-s', async () => {
+    for (const responseModel of ['gemini-4-neon', 'gemini-4-neon-s']) {
+      addReq({ provider: 'antigravity', model: 'gemini-4-neon-low', responseModel, serviceTier: 'auto', input: 10_000, output: 1_000 })
+    }
+    const { totals } = await mcpUsageSummary({ window: '7d' }, CALLER_KEY, NOW)
+    assert.equal(totals.unpricedTokens, 0)
+    assert.equal(totals.valueUsd, 0.09)
+  })
+
+  test('prices Nano Banana 3 thinking separately from image output in summaries and requests', async () => {
+    addReq({ model: 'gemini-nano-banana-3', input: 1_000, output: 2_120, reasoning: 1_000 })
+    // $1.50/M input, $7.50/M thinking, $30/M for the remaining 1,120 image tokens.
+    const { totals } = await mcpUsageSummary({ window: '7d' }, CALLER_KEY, NOW)
+    assert.equal(totals.valueUsd, 0.0426)
+    for (const sortBy of ['cost', 'recent'] as const) {
+      const { requests } = await mcpUsageRequests({ window: '7d', sortBy }, CALLER_KEY, NOW)
+      assert.equal(requests[0].valueUsd, totals.valueUsd)
+    }
+  })
+
   test('agrees between SQL cost sort and JS valuation for response_model and response_service_tier', async () => {
     // Gemini 4 Neon priority tier = 1.8x ($3/M in, $15/M out -> 1M in + 1M out = $32.40)
     addReq({

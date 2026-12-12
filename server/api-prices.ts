@@ -37,6 +37,8 @@ export interface ModelPrice {
   provider: PriceProvider
   input: number
   output: number
+  /** Price per million reasoning tokens when different from other output. */
+  reasoning?: number
   /** Overrides PROVIDER_DEFAULTS, as multipliers of input. */
   cacheRead?: number
   cacheWrite?: number
@@ -68,6 +70,21 @@ export const MODEL_PRICES: ModelPrice[] = [
   { models: ['claude-haiku-4.5'], label: 'Claude Haiku 4.5', provider: 'anthropic', input: 1, output: 5 },
   { models: ['claude-3.5-haiku'], label: 'Claude Haiku 3.5', provider: 'anthropic', input: 0.8, output: 4 },
 
+  // GPT-6.3 and 6.2 Astra: developers.openai.com/api/docs/pricing, read 2026-12-12.
+  // Use 30m cache writes. Both support Batch but not Flex; only 6.2 lists Ultrafast.
+  { models: ['gpt-6.3-astra'], label: 'GPT-6.3 Astra', provider: 'openai', input: 8, output: 40, cacheRead: 0.05, cacheWrite: 1.25, tiers: { batch: 0.5, fast: 2, priority: 2 }, longContext: OPENAI_LONG },
+  {
+    models: ['gpt-6.2-astra'],
+    label: 'GPT-6.2 Astra',
+    provider: 'openai',
+    input: 8,
+    output: 40,
+    cacheRead: 0.05,
+    cacheWrite: 1.25,
+    tiers: { batch: 0.5, fast: 2, priority: 2, ultrafast: 3 },
+    longContext: OPENAI_LONG,
+    note: 'Promotional Ultrafast price through 2027-02-28 (6× starting 2027-03-01)',
+  },
   { models: ['gpt-6-astra'], label: 'GPT-6 Astra', provider: 'openai', input: 10, output: 50, cacheWrite: 1.25, tiers: ULTRAFAST, longContext: OPENAI_LONG },
   { models: ['gpt-6.1-sol'], label: 'GPT-6.1 Sol', provider: 'openai', input: 2, output: 10, cacheRead: 0.05, cacheWrite: 1.25, tiers: ULTRAFAST, longContext: OPENAI_LONG },
   { models: ['gpt-6-sol'], label: 'GPT-6 Sol', provider: 'openai', input: 2, output: 10, cacheWrite: 1.25, tiers: FAST, longContext: OPENAI_LONG },
@@ -103,10 +120,23 @@ export const MODEL_PRICES: ModelPrice[] = [
   { models: ['gpt-5.1-codex-mini'], label: 'GPT-5.1 Codex mini', provider: 'openai', input: 0.25, output: 2 },
   { models: ['codex-mini-latest'], label: 'Codex mini', provider: 'openai', input: 1.5, output: 6, cacheRead: 0.25 },
 
+  // Nano Banana 3: ai.google.dev/gemini-api/docs/pricing, read 2026-12-12.
+  {
+    models: ['gemini-nano-banana-3'],
+    label: 'Gemini Nano Banana 3',
+    provider: 'google',
+    input: 1.5,
+    output: 30,
+    reasoning: 7.5,
+    cacheRead: 1,
+    tiers: { batch: 0.5 },
+    note: 'Non-thinking output counted as images; CPA does not separate text from images.',
+  },
   // Read from ai.google.dev/gemini-api/docs/pricing (and cloud.google.com/vertex-ai/generative-ai/pricing
   // for Gemini 2.5 Pro and Flash) on 2026-12-10; the rest of the list was not checked again then.
   { models: ['gemini-4-carbon', 'gemini-4-argon'], label: 'Gemini 4 Carbon and Argon', provider: 'google', input: 4, output: 20, cacheRead: 0.05 },
-  { models: ['gemini-4-neon'], label: 'Gemini 4 Neon', provider: 'google', input: 3, output: 15, cacheRead: 0.05 },
+  // Antigravity also returns gemini-4-neon-s for gemini-4-neon-low.
+  { models: ['gemini-4-neon', 'gemini-4-neon-s'], label: 'Gemini 4 Neon', provider: 'google', input: 3, output: 15, cacheRead: 0.05 },
   { models: ['gemini-4-hydrogen'], label: 'Gemini 4 Hydrogen', provider: 'google', input: 1.5, output: 7.5, cacheRead: 0.05 },
   {
     models: ['gemini-3.8-flash', 'gemini-3.6-flash'],
@@ -177,6 +207,7 @@ export interface PricedTokens {
   cacheWrite: number
   /** Output, reasoning included. */
   output: number
+  reasoning?: number
 }
 
 /** The multiplier for a service tier, or undefined when the tier has no list price for this model. */
@@ -198,5 +229,7 @@ export function apiValue(model: string, tier: string, t: PricedTokens, band = 0)
   const inMul = long ? p.longContext!.input : 1
   const outMul = long ? p.longContext!.output : 1
   const input = t.uncached + t.cacheRead * (p.cacheRead ?? d.cacheRead) + t.cacheWrite * (p.cacheWrite ?? d.cacheWrite)
-  return ((input * p.input * inMul + t.output * p.output * outMul) * tierMul) / 1e6
+  const reasoning = t.reasoning ?? 0
+  const output = (t.output - reasoning) * p.output + reasoning * (p.reasoning ?? p.output)
+  return ((input * p.input * inMul + output * outMul) * tierMul) / 1e6
 }

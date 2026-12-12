@@ -406,15 +406,15 @@ const whereTurnedAway = (f: UsageFilter) => filterSql(f, [(!!f.authIndex || f.au
 
 // API-price value of an attempt, or NULL without a price, for SQL: node:sqlite calls back into JS per row.
 // `band` is how many LONG_CONTEXT_STEPS its input exceeded (BAND).
-db.function('api_value', { deterministic: true }, (model, tier, uncached, cacheRead, cacheWrite, output, band) => {
-  const tokens = { uncached: Number(uncached), cacheRead: Number(cacheRead), cacheWrite: Number(cacheWrite), output: Number(output) }
+db.function('api_value', { deterministic: true }, (model, tier, uncached, cacheRead, cacheWrite, output, reasoning, band) => {
+  const tokens = { uncached: Number(uncached), cacheRead: Number(cacheRead), cacheWrite: Number(cacheWrite), output: Number(output), reasoning: Number(reasoning) }
   return apiValue(String(model), String(tier), tokens, Number(band)) ?? null
 })
 const PRICE_MODEL = "COALESCE(NULLIF(response_model, ''), model)"
 const PRICE_TIER = "COALESCE(NULLIF(response_service_tier, ''), service_tier)"
 const BAND = LONG_CONTEXT_STEPS.map((n) => `(input_tokens > ${n})`).join(' + ') || '0'
 export const VALUE = `api_value(${PRICE_MODEL}, ${PRICE_TIER},
-  MAX(input_tokens - cached_tokens - cache_write_tokens, 0), cached_tokens, cache_write_tokens, output_tokens, ${BAND})`
+  MAX(input_tokens - cached_tokens - cache_write_tokens, 0), cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens, ${BAND})`
 
 // ---------------------------------------------------------------------------------------------
 // Rollup
@@ -704,7 +704,7 @@ export function withUsageRows<T>(f: UsageFilter, read: () => T, ms = SLOT): T {
   }
   db.exec('DROP TABLE IF EXISTS temp.usage_rows')
   db.prepare(
-    `CREATE TEMP TABLE usage_rows AS SELECT *, api_value(price_model, price_tier, uncached, cached, cache_write, output, band) AS value
+    `CREATE TEMP TABLE usage_rows AS SELECT *, api_value(price_model, price_tier, uncached, cached, cache_write, output, reasoning, band) AS value
      FROM (${parts.join(' UNION ALL ')}) WHERE ${clauses.join(' AND ')}`,
   ).run(params)
   try {
@@ -875,12 +875,13 @@ export function usageRequests(f: UsageFilter, limit: number, before?: { ts: numb
       cached: number
       cacheWrite: number
       output: number
+      reasoning: number
       turnedAway: number
     } & Record<string, unknown>)[]
   return rows.map((r) => {
     const model = r.responseModel || r.model
     const band = LONG_CONTEXT_STEPS.filter((n) => r.input > n).length
-    const tokens = { uncached: Math.max(0, r.input - r.cached - r.cacheWrite), cacheRead: r.cached, cacheWrite: r.cacheWrite, output: r.output }
+    const tokens = { uncached: Math.max(0, r.input - r.cached - r.cacheWrite), cacheRead: r.cached, cacheWrite: r.cacheWrite, output: r.output, reasoning: r.reasoning }
     return { ...r, value: r.turnedAway ? null : (apiValue(model, r.responseServiceTier || r.serviceTier, tokens, band) ?? null) }
   })
 }

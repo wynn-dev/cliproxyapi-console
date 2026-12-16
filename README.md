@@ -206,7 +206,7 @@ CPA removes each batch before sending it. The console streams replies without a 
 leftovers on startup and before each poll, deduplicating by execution ID (or a hash of the record for older CPA).
 Treat the spool like the database: raw replies can include client keys and headers. Clearing usage history also
 removes pending batches. Normal stops wait for the active poll. If a spool write fails, the console holds that
-batch in memory and pauses new fetches until it can write it. Restore storage before exiting the console.
+batch in memory and pauses new fetches until it can write it. Graceful shutdown retries the write before exiting.
 A broken connection can still lose bytes CPA never delivered. The console retains incomplete replies and recovers
 complete records before a truncated tail. The `usage_polls` table keeps a day of poll and replay attempts, with
 times, counts fetched and newly committed, and errors by stage, without response bodies.

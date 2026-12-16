@@ -388,25 +388,34 @@ function ingestBatch(file: string, replay: boolean) {
   }
 }
 
+export function flushUsageSpool() {
+  if (!unwritten) return true
+  try {
+    const fd = fs.openSync(unwritten.file, 'r+')
+    try {
+      for (const chunk of unwritten.chunks) fs.writeFileSync(fd, chunk)
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
+    unwritten = undefined
+    return true
+  } catch {
+    audit(true, 0, 0, 'Could not retry the usage spool write.')
+    return false
+  }
+}
+
 function replayBatches() {
+  if (!flushUsageSpool()) return false
   try {
     fs.mkdirSync(spool, { recursive: true, mode: 0o700 })
-    if (unwritten) {
-      const fd = fs.openSync(unwritten.file, 'r+')
-      try {
-        for (const chunk of unwritten.chunks) fs.writeFileSync(fd, chunk)
-        fs.fsyncSync(fd)
-      } finally {
-        fs.closeSync(fd)
-      }
-      unwritten = undefined
-    }
     for (const name of fs.readdirSync(spool).sort()) {
       if (name.endsWith('.json') && ingestBatch(path.join(spool, name), true) === undefined) return false
     }
     return true
   } catch {
-    audit(true, 0, 0, unwritten ? 'Could not retry the usage spool write.' : 'Could not open the usage spool.')
+    audit(true, 0, 0, 'Could not open the usage spool.')
     return false
   }
 }

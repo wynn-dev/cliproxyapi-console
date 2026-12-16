@@ -128,6 +128,26 @@ test('a partial disk write holds the entire response and pauses further pops unt
   assert.deepEqual(fs.readdirSync(spool), [])
 })
 
+test('shutdown flushes a failed spool write before the next poll so a restart recovers it', async (t) => {
+  const { shutdown } = await import('../server/shutdown.ts')
+  t.after(() => { supervisor.state = 'running' })
+  const exit = t.mock.method(process, 'exit', () => {})
+  t.mock.method(globalThis, 'fetch', async () => Response.json(attempts))
+  const failure = t.mock.method(fs, 'writeFileSync', () => { throw new Error('disk full') })
+  await poll()
+  assert.match(collector.lastError!, /spool/)
+  failure.mock.restore()
+  await shutdown()
+  assert.equal(exit.mock.callCount(), 1)
+  const restart = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { startCollector } from './server/usage.ts'
+    globalThis.setInterval = () => {}
+    startCollector()
+  `])
+  assert.equal(restart.status, 0)
+  assert.deepEqual(rows(), ['first', 'retry'])
+})
+
 test('stopping CPA waits for the current response and skips the next page of a full batch', async (t) => {
   const batch = Buffer.from(JSON.stringify(Array.from({ length: 500 }, (_, index) => ({ timestamp, execution_id: String(index) }))))
   let stream: ReadableStreamDefaultController<Uint8Array>

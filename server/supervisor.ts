@@ -46,6 +46,7 @@ class Supervisor {
   private backoffMs = 1000
   private restartTimer: NodeJS.Timeout | undefined
   private exited: Promise<void> | undefined
+  usagePoll: Promise<void> | undefined
   private failedChecks = 0
   private hung = false
 
@@ -216,6 +217,8 @@ class Supervisor {
       return
     }
     this.state = 'stopping'
+    await this.usagePoll
+    if (this.child !== child) return
     child.kill('SIGTERM')
     const killer = setTimeout(() => child.kill('SIGKILL'), STOP_TIMEOUT_MS)
     await this.exited

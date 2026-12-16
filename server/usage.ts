@@ -319,6 +319,7 @@ function store(records: QueueRecord[]) {
 export const collector = { lastPollAt: 0, lastError: undefined as string | undefined }
 const spool = path.join(paths.data, 'usage-spool')
 let activeFile: string | undefined
+let unwritten: { file: string; chunks: Uint8Array[] } | undefined
 const recordPoll = db.prepare('INSERT INTO usage_polls (ts, replay, fetched, committed, error) VALUES (?, ?, ?, ?, ?)')
 
 function audit(replay: boolean, fetched: number, committed: number, error?: string) {
@@ -330,6 +331,33 @@ function audit(replay: boolean, fetched: number, committed: number, error?: stri
   if (error) collector.lastError = error
 }
 
+function parseRecords(raw: string): QueueRecord[] {
+  const records = JSON.parse(raw)
+  if (!Array.isArray(records) || records.some(record => typeof record?.timestamp !== 'string')) throw new Error()
+  return records
+}
+
+function completePrefix(raw: string) {
+  let depth = 0
+  let quoted = false
+  let end = 0
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index]
+    if (quoted && char === '\\') index++
+    else if (char === '"') quoted = !quoted
+    else if (!quoted) {
+      if (char === '{' || char === '[') depth++
+      if (char === '}' || char === ']') depth--
+      if (char === '}' && depth === 1) end = index + 1
+    }
+  }
+  try {
+    return end ? parseRecords(raw.slice(0, end) + ']') : []
+  } catch {
+    return []
+  }
+}
+
 function ingestBatch(file: string, replay: boolean) {
   let fetched = 0
   let committed = 0
@@ -337,16 +365,20 @@ function ingestBatch(file: string, replay: boolean) {
   try {
     const raw = fs.readFileSync(file, 'utf8')
     let records: QueueRecord[]
+    let incomplete = false
     try {
-      records = JSON.parse(raw)
-      if (!Array.isArray(records) || records.some(record => typeof record?.timestamp !== 'string')) throw new Error()
+      records = parseRecords(raw)
     } catch {
-      audit(replay, 0, 0, 'Could not parse the usage response. The raw batch is retained for retry.')
-      return replay ? 0 : undefined
+      incomplete = true
+      records = completePrefix(raw)
     }
     fetched = records.length
     phase = 'commit usage records'
     if (fetched) committed = store(records)
+    if (incomplete) {
+      audit(replay, fetched, committed, 'Could not parse the full usage response. The raw batch is retained for retry.')
+      return replay ? 0 : undefined
+    }
     phase = 'remove the committed usage batch'
     fs.unlinkSync(file)
     audit(replay, fetched, committed)
@@ -359,19 +391,29 @@ function ingestBatch(file: string, replay: boolean) {
 function replayBatches() {
   try {
     fs.mkdirSync(spool, { recursive: true, mode: 0o700 })
+    if (unwritten) {
+      const fd = fs.openSync(unwritten.file, 'r+')
+      try {
+        for (const chunk of unwritten.chunks) fs.writeFileSync(fd, chunk)
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+      unwritten = undefined
+    }
     for (const name of fs.readdirSync(spool).sort()) {
       if (name.endsWith('.json') && ingestBatch(path.join(spool, name), true) === undefined) return false
     }
     return true
   } catch {
-    audit(true, 0, 0, 'Could not open the usage spool.')
+    audit(true, 0, 0, unwritten ? 'Could not retry the usage spool write.' : 'Could not open the usage spool.')
     return false
   }
 }
 
 async function receiveBatch(url: string, key: string, file: string) {
   let fd: number | undefined
-  let received = false
+  const chunks: Uint8Array[] = []
   let error = 'Could not create a usage spool file.'
   try {
     fd = fs.openSync(file, 'wx', 0o600)
@@ -394,21 +436,31 @@ async function receiveBatch(url: string, key: string, file: string) {
     error = 'Could not read or spool the usage response.'
     if (!res.body) return error
     for await (const chunk of res.body) {
-      received = true
-      fs.writeFileSync(fd, chunk)
+      chunks.push(chunk)
+      if (!unwritten) {
+        try {
+          fs.writeFileSync(fd, chunk)
+        } catch {
+          unwritten = { file, chunks }
+        }
+      }
     }
-    if (!received) return error
+    if (!chunks.length || unwritten) return error
   } catch {
     return error
   } finally {
     activeFile = undefined
     if (fd !== undefined) {
       try {
-        if (received) fs.fsyncSync(fd)
+        if (chunks.length && !unwritten) {
+          unwritten = { file, chunks }
+          fs.fsyncSync(fd)
+          unwritten = undefined
+        }
       } finally {
         fs.closeSync(fd)
       }
-      if (!received) fs.unlinkSync(file)
+      if (!chunks.length) fs.unlinkSync(file)
     }
   }
 }
@@ -425,7 +477,7 @@ async function drain() {
   }
   const batch = 500
   const url = `http://127.0.0.1:${supervisor.port}/v8/management/observability/usage/queue?count=${batch}`
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; i < 20 && supervisor.state === 'running'; i++) {
     const file = path.join(spool, `${Date.now()}-${randomUUID()}.json`)
     const error = await receiveBatch(url, key, file).catch(() => 'Could not flush the usage spool.')
     if (error) return audit(false, 0, 0, error)
@@ -452,11 +504,10 @@ export function startCollector() {
   replayBatches()
   pruneUsage()
   scheduleRollUp()
-  let busy = false
   setInterval(async () => {
-    if (busy) return
-    busy = true
-    await drain().finally(() => (busy = false))
+    if (supervisor.usagePoll) return
+    supervisor.usagePoll = drain().finally(() => (supervisor.usagePoll = undefined))
+    await supervisor.usagePoll
   }, 5000)
   setInterval(pruneUsage, 6 * 3600_000)
 }
@@ -1052,6 +1103,7 @@ export function onUsageCleared(fn: () => void) {
 }
 
 export function clearUsage() {
+  if (!activeFile) unwritten = undefined
   if (fs.existsSync(spool)) {
     for (const name of fs.readdirSync(spool)) {
       const file = path.join(spool, name)

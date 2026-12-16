@@ -32,7 +32,7 @@ const ACCESS_LINE = /^\[(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\] \[([0-9a-f]
  * an account being needed, so they are not turned away.
  */
 const GENERATION_PATH =
-  /^\/(?:openai\/)?v1(?:beta)?\/(?:messages|chat\/completions|completions|responses(?:\/compact)?)$|^\/backend-api\/codex\/responses(?:\/compact)?$|^\/v1(?:beta)?\/models\/[^/]+:(?:stream)?generateContent$/
+  /^\/(?:openai\/)?v1(?:beta)?\/(?:messages|chat\/completions|completions|responses(?:\/compact)?)$|^\/backend-api\/codex\/responses(?:\/compact)?$|^\/v1(?:beta)?\/models\/[^/]+:(?:streamGenerateContent|generateContent)$/
 const COOLDOWN_LINE = /^\[[^\]]+\] \[([0-9a-f]{8})\] .*auth unavailable: .* for model "([^"]+)" \(provider=([^)]*)\) are in cooldown/
 
 const UNITS: Record<string, number> = { h: 3_600_000, m: 60_000, s: 1000, ms: 1, µs: 0.001, us: 0.001, ns: 0.000001 }

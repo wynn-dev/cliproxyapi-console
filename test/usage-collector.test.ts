@@ -101,6 +101,84 @@ test('a failed spool preflight never pops the queue', async (t) => {
   assert.equal(fetch.mock.callCount(), 0)
 })
 
+test('a partial disk write holds the entire response and pauses further pops until the spool recovers', async (t) => {
+  const raw = Buffer.from(JSON.stringify(attempts))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(raw.subarray(0, 10))
+      controller.enqueue(raw.subarray(10))
+      controller.close()
+    },
+  })))
+  const write = fs.writeFileSync
+  const failure = t.mock.method(fs, 'writeFileSync', (file, chunk, ...args) => {
+    if (typeof file !== 'number') return write(file, chunk, ...args)
+    write(file, chunk.subarray(0, 5))
+    throw new Error('disk full')
+  })
+  await poll()
+  await poll()
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.match(collector.lastError!, /spool/)
+  assert.deepEqual(rows(), [])
+  failure.mock.restore()
+  fetch.mock.mockImplementation(async () => Response.json([]))
+  await poll()
+  assert.deepEqual(rows(), ['first', 'retry'])
+  assert.deepEqual(fs.readdirSync(spool), [])
+})
+
+test('stopping CPA waits for the current response and skips the next page of a full batch', async (t) => {
+  const batch = Buffer.from(JSON.stringify(Array.from({ length: 500 }, (_, index) => ({ timestamp, execution_id: String(index) }))))
+  let stream: ReadableStreamDefaultController<Uint8Array>
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) {
+      stream = controller
+      controller.enqueue(batch.subarray(0, 8))
+    },
+  })))
+  const kill = t.mock.fn()
+  Object.assign(supervisor, { child: { kill }, exited: Promise.resolve() })
+  t.after(() => Object.assign(supervisor, { child: undefined, exited: undefined, state: 'running' }))
+  const running = poll()
+  await new Promise(resolve => setImmediate(resolve))
+  fetch.mock.mockImplementation(async () => Response.json([]))
+  const stopping = supervisor.stop()
+  await new Promise(resolve => setImmediate(resolve))
+  const premature = kill.mock.callCount()
+  stream!.enqueue(batch.subarray(8))
+  stream!.close()
+  await Promise.all([stopping, running])
+  assert.equal(premature, 0)
+  assert.equal(kill.mock.callCount(), 1)
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.equal(rows().length, 500)
+})
+
+test('a truncated array replays complete records but never a fragment or nested object', async (t) => {
+  const raw = JSON.stringify([...attempts, { timestamp, execution_id: 'partial', nested: [{ timestamp, execution_id: 'nested' }] }])
+  const prefix = JSON.stringify(attempts).slice(0, -1)
+  const fetch = t.mock.method(globalThis, 'fetch')
+  for (const body of [prefix, raw.slice(0, -2)]) {
+    clearUsage()
+    let written = false
+    fetch.mock.mockImplementation(async () => new Response(new ReadableStream({
+      pull(controller) {
+        if (written) throw new Error('interrupted')
+        written = true
+        controller.enqueue(Buffer.from(body))
+      },
+    })))
+    await poll()
+    fetch.mock.mockImplementation(async () => Response.json([]))
+    await poll()
+    await poll()
+    assert.deepEqual(rows(), ['first', 'retry'])
+    assert.match(collector.lastError!, /parse/)
+    assert.equal(fs.readFileSync(path.join(spool, fs.readdirSync(spool)[0]), 'utf8'), body)
+  }
+})
+
 test('a slow response has no short abort and legacy records dedupe without collapsing distinct attempts', async (t) => {
   const first = { timestamp, request_id: 'same', failed: true }
   const second = { timestamp, request_id: 'same', failed: false }
@@ -170,4 +248,13 @@ test('only a cluster of unmatched generation successes warns after grace, and la
   t.mock.timers.tick(3600_000)
   await readLog()
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM usage_pending').get()?.n, 0)
+})
+
+test('Gemini streaming generation successes with a query string count toward gaps', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 16, 14, 15).getTime() })
+  const lines = ['12345670', '12345671', '12345672'].map(id =>
+    `[2026-12-16 14:12:49] [${id}] [info ] [gin_logger.go:106] 200 | 2m3s | 127.0.0.1 | POST    "/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse"`)
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ lines }))
+  await readLog()
+  assert.equal(accessLog.usageGap, 3)
 })

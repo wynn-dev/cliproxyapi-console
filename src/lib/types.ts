@@ -44,7 +44,7 @@ export interface ConsoleStatus {
   service: boolean
   serviceCommand: string
   /** accessLogError: why turned-away requests are not being read from CPA's log. */
-  collector: { lastPollAt: number | null; lastError: string | null; accessLogError: string | null }
+  collector: { lastPollAt: number | null; lastError: string | null; usageGap: number; accessLogError: string | null }
 }
 
 export interface ReleaseInfo {

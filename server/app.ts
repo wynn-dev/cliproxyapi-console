@@ -161,6 +161,7 @@ function health(c: Context) {
       },
       usage: {
         lastSyncAt: iso(collector.lastPollAt),
+        gap: accessLog.usageGap > 0,
         stale: p.state === 'running' && Date.now() - syncedOrStarted > USAGE_STALE_MS,
       },
     },
@@ -213,7 +214,12 @@ app.get('/console/api/status', (c) => {
     addresses: networkAddresses(),
     service: env.service,
     serviceCommand: serviceCommand(),
-    collector: { lastPollAt: collector.lastPollAt || null, lastError: collector.lastError ?? null, accessLogError: accessLog.lastError ?? null },
+    collector: {
+      lastPollAt: collector.lastPollAt || null,
+      lastError: collector.lastError ?? null,
+      usageGap: accessLog.usageGap,
+      accessLogError: accessLog.lastError ?? null,
+    },
   })
 })
 

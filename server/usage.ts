@@ -1,4 +1,6 @@
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { LONG_CONTEXT_STEPS, apiValue } from './api-prices.ts'
 import { keyMatchesConfig } from './auth.ts'
@@ -17,7 +19,16 @@ export const db = new DatabaseSync(paths.usageDb)
 fs.chmodSync(paths.usageDb, 0o600)
 db.exec(`
   PRAGMA journal_mode = WAL;
+  PRAGMA synchronous = FULL;
   PRAGMA temp_store = MEMORY;
+  CREATE TABLE IF NOT EXISTS usage_polls (
+    ts INTEGER NOT NULL,
+    replay INTEGER NOT NULL,
+    fetched INTEGER NOT NULL,
+    committed INTEGER NOT NULL,
+    error TEXT
+  );
+  CREATE INDEX IF NOT EXISTS usage_polls_ts ON usage_polls (ts);
   CREATE TABLE IF NOT EXISTS requests (
     id INTEGER PRIMARY KEY,
     ts INTEGER NOT NULL,
@@ -55,6 +66,7 @@ db.exec(`
  * their prompt cache (session ids, forks, compactions), and API-price value (served model and tier).
  */
 const ADDED_COLUMNS: Record<string, string> = {
+  event_key: 'TEXT',
   execution_id: "TEXT NOT NULL DEFAULT ''",
   session_id: "TEXT NOT NULL DEFAULT ''",
   parent_session_id: "TEXT NOT NULL DEFAULT ''",
@@ -68,6 +80,7 @@ for (const [col, type] of Object.entries(ADDED_COLUMNS)) if (!columns.has(col)) 
 db.exec("CREATE INDEX IF NOT EXISTS requests_session ON requests (session_id, ts) WHERE session_id != ''")
 db.exec('CREATE INDEX IF NOT EXISTS requests_request_id ON requests (request_id)')
 db.exec('CREATE INDEX IF NOT EXISTS requests_auth ON requests (auth_index, ts)')
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS requests_event ON requests (event_key) WHERE event_key IS NOT NULL')
 
 /**
  * Client requests CPA turned away before any account served them: every account cooling down or
@@ -169,7 +182,7 @@ export interface QueueRecord {
   service_tier?: string
   response_service_tier?: string
   response_model?: string
-  /** The upstream response headers of this attempt, canonical names. Only read, never stored. */
+  /** The upstream response headers of this attempt, discarded with the raw spool after commit. */
   response_headers?: Record<string, string[]>
 }
 
@@ -224,8 +237,9 @@ const insert = db.prepare(`
   INSERT INTO requests (ts, request_id, model, alias, provider, endpoint, auth_index, auth_type, api_key, failed,
     status_code, stream, latency_ms, ttft_ms, input_tokens, output_tokens, reasoning_tokens, cached_tokens,
     cache_write_tokens, total_tokens, reasoning_effort, service_tier, client_ip, user_agent, error, execution_id,
-    session_id, parent_session_id, is_fork, is_compaction, response_model, response_service_tier)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    session_id, parent_session_id, is_fork, is_compaction, response_model, response_service_tier, event_key)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(event_key) WHERE event_key IS NOT NULL DO NOTHING`)
 
 const listeners: ((records: QueueRecord[]) => void)[] = []
 /** Called with each batch of records once stored, e.g. to read the rate-limit headers they carry. */
@@ -233,12 +247,22 @@ export function onUsageRecords(fn: (records: QueueRecord[]) => void) {
   listeners.push(fn)
 }
 
+function eventKey(record: QueueRecord) {
+  if (record.execution_id) return record.execution_id
+  const canonical = JSON.stringify(record, (_, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+  })
+  return createHash('sha256').update(canonical).digest('hex')
+}
+
 function store(records: QueueRecord[]) {
+  const added: QueueRecord[] = []
   db.exec('BEGIN')
   try {
     for (const r of records) {
       const t = tokenCounts(r)
-      insert.run(
+      const result = insert.run(
         Date.parse(r.timestamp) || Date.now(),
         r.request_id ?? null,
         r.model ?? '',
@@ -271,56 +295,213 @@ function store(records: QueueRecord[]) {
         r.is_compaction ? 1 : 0,
         r.response_model ?? '',
         r.response_service_tier ?? '',
+        eventKey(r),
       )
+      if (result.changes) added.push(r)
     }
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
     throw err
   }
+  if (!added.length) return 0
   scheduleRollUp()
   for (const fn of listeners) {
     try {
-      fn(records)
-    } catch (err) {
-      console.error(`Usage listener failed: ${err instanceof Error ? err.message : err}`)
+      fn(added)
+    } catch {
+      console.error('Usage listener failed')
+    }
+  }
+  return added.length
+}
+
+export const collector = { lastPollAt: 0, lastError: undefined as string | undefined }
+const spool = path.join(paths.data, 'usage-spool')
+let activeFile: string | undefined
+let unwritten: { file: string; chunks: Uint8Array[] } | undefined
+const recordPoll = db.prepare('INSERT INTO usage_polls (ts, replay, fetched, committed, error) VALUES (?, ?, ?, ?, ?)')
+
+function audit(replay: boolean, fetched: number, committed: number, error?: string) {
+  try {
+    recordPoll.run(Date.now(), Number(replay), fetched, committed, error ?? null)
+  } catch {
+    collector.lastError = 'Could not record usage poll in the database.'
+  }
+  if (error) collector.lastError = error
+}
+
+function parseRecords(raw: string): QueueRecord[] {
+  const records = JSON.parse(raw)
+  if (!Array.isArray(records) || records.some(record => typeof record?.timestamp !== 'string')) throw new Error()
+  return records
+}
+
+function completePrefix(raw: string) {
+  let depth = 0
+  let quoted = false
+  let end = 0
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index]
+    if (quoted && char === '\\') index++
+    else if (char === '"') quoted = !quoted
+    else if (!quoted) {
+      if (char === '{' || char === '[') depth++
+      if (char === '}' || char === ']') depth--
+      if (char === '}' && depth === 1) end = index + 1
+    }
+  }
+  try {
+    return end ? parseRecords(raw.slice(0, end) + ']') : []
+  } catch {
+    return []
+  }
+}
+
+function ingestBatch(file: string, replay: boolean) {
+  let fetched = 0
+  let committed = 0
+  let phase = 'read the usage spool'
+  try {
+    const raw = fs.readFileSync(file, 'utf8')
+    let records: QueueRecord[]
+    let incomplete = false
+    try {
+      records = parseRecords(raw)
+    } catch {
+      incomplete = true
+      records = completePrefix(raw)
+    }
+    fetched = records.length
+    phase = 'commit usage records'
+    if (fetched) committed = store(records)
+    if (incomplete) {
+      audit(replay, fetched, committed, 'Could not parse the full usage response. The raw batch is retained for retry.')
+      return replay ? 0 : undefined
+    }
+    phase = 'remove the committed usage batch'
+    fs.unlinkSync(file)
+    audit(replay, fetched, committed)
+    return fetched
+  } catch {
+    audit(replay, fetched, committed, `Could not ${phase}. The raw batch is retained for retry.`)
+  }
+}
+
+export function flushUsageSpool() {
+  if (!unwritten) return true
+  try {
+    const fd = fs.openSync(unwritten.file, 'r+')
+    try {
+      for (const chunk of unwritten.chunks) fs.writeFileSync(fd, chunk)
+      fs.fsyncSync(fd)
+    } finally {
+      fs.closeSync(fd)
+    }
+    unwritten = undefined
+    return true
+  } catch {
+    audit(true, 0, 0, 'Could not retry the usage spool write.')
+    return false
+  }
+}
+
+function replayBatches() {
+  if (!flushUsageSpool()) return false
+  try {
+    fs.mkdirSync(spool, { recursive: true, mode: 0o700 })
+    for (const name of fs.readdirSync(spool).sort()) {
+      if (name.endsWith('.json') && ingestBatch(path.join(spool, name), true) === undefined) return false
+    }
+    return true
+  } catch {
+    audit(true, 0, 0, 'Could not open the usage spool.')
+    return false
+  }
+}
+
+async function receiveBatch(url: string, key: string, file: string) {
+  let fd: number | undefined
+  const chunks: Uint8Array[] = []
+  let error = 'Could not create a usage spool file.'
+  try {
+    fd = fs.openSync(file, 'wx', 0o600)
+    if (process.platform !== 'win32') {
+      const directory = fs.openSync(spool, 'r')
+      try {
+        fs.fsyncSync(directory)
+      } finally {
+        fs.closeSync(directory)
+      }
+    }
+    activeFile = file
+    error = 'Could not fetch the usage queue.'
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${key}` } })
+    if (!res.ok) {
+      error = `Usage queue returned HTTP ${res.status}.`
+      await res.body?.cancel()
+      return error
+    }
+    error = 'Could not read or spool the usage response.'
+    if (!res.body) return error
+    for await (const chunk of res.body) {
+      chunks.push(chunk)
+      if (!unwritten) {
+        try {
+          fs.writeFileSync(fd, chunk)
+        } catch {
+          unwritten = { file, chunks }
+        }
+      }
+    }
+    if (!chunks.length || unwritten) return error
+  } catch {
+    return error
+  } finally {
+    activeFile = undefined
+    if (fd !== undefined) {
+      try {
+        if (chunks.length && !unwritten) {
+          unwritten = { file, chunks }
+          fs.fsyncSync(fd)
+          unwritten = undefined
+        }
+      } finally {
+        fs.closeSync(fd)
+      }
+      if (!chunks.length) fs.unlinkSync(file)
     }
   }
 }
 
-export const collector = { lastPollAt: 0, lastError: undefined as string | undefined }
-
 async function drain() {
+  collector.lastError = undefined
+  if (!replayBatches()) return
   const key = readState().managementKey
   if (supervisor.state !== 'running' || !supervisor.port) return
   // Never send a stale key: CPA bans 127.0.0.1 (i.e. the console) after five failures.
-  if (!keyMatchesConfig(key)) {
-    collector.lastError = 'The management key changed. Sign in to the console again to resume usage collection.'
+  if (!key || !keyMatchesConfig(key)) {
+    audit(false, 0, 0, 'The management key changed. Sign in to the console again to resume usage collection.')
     return
   }
   const batch = 500
-  try {
-    for (let i = 0; i < 20; i++) {
-      const res = await fetch(`http://127.0.0.1:${supervisor.port}/v8/management/observability/usage/queue?count=${batch}`, {
-        headers: { Authorization: `Bearer ${key}` },
-        signal: AbortSignal.timeout(10_000),
-      })
-      if (!res.ok) throw new Error(`usage queue returned HTTP ${res.status}`)
-      const records = ((await res.json()) ?? []) as QueueRecord[]
-      if (records.length) store(records)
-      if (records.length < batch) break
-    }
-    collector.lastPollAt = Date.now()
-    collector.lastError = undefined
-  } catch (err) {
-    collector.lastError = err instanceof Error ? err.message : String(err)
+  const url = `http://127.0.0.1:${supervisor.port}/v8/management/observability/usage/queue?count=${batch}`
+  for (let i = 0; i < 20 && supervisor.state === 'running'; i++) {
+    const file = path.join(spool, `${Date.now()}-${randomUUID()}.json`)
+    const error = await receiveBatch(url, key, file).catch(() => 'Could not flush the usage spool.')
+    if (error) return audit(false, 0, 0, error)
+    const fetched = ingestBatch(file, false)
+    if (fetched === undefined) return
+    if (fetched < batch) break
   }
+  collector.lastPollAt = Date.now()
 }
 
 /** Rows older than this are pruned; undefined keeps history forever (USAGE_RETENTION_DAYS unset or 0). */
 export const retentionCutoff = () => (env.usageRetentionDays > 0 ? Date.now() - env.usageRetentionDays * 86_400_000 : undefined)
 
 export function pruneUsage() {
+  db.prepare('DELETE FROM usage_polls WHERE ts < ?').run(Date.now() - 86_400_000)
   const cutoff = retentionCutoff()
   if (cutoff === undefined) return
   db.prepare('DELETE FROM requests WHERE ts < ?').run(cutoff)
@@ -329,13 +510,13 @@ export function pruneUsage() {
 }
 
 export function startCollector() {
+  replayBatches()
   pruneUsage()
   scheduleRollUp()
-  let busy = false
   setInterval(async () => {
-    if (busy) return
-    busy = true
-    await drain().finally(() => (busy = false))
+    if (supervisor.usagePoll) return
+    supervisor.usagePoll = drain().finally(() => (supervisor.usagePoll = undefined))
+    await supervisor.usagePoll
   }, 5000)
   setInterval(pruneUsage, 6 * 3600_000)
 }
@@ -931,7 +1112,14 @@ export function onUsageCleared(fn: () => void) {
 }
 
 export function clearUsage() {
-  db.exec(`DELETE FROM requests; DELETE FROM turned_away; DELETE FROM usage_rollup; DELETE FROM usage_rollup_dirty;
+  if (!activeFile) unwritten = undefined
+  if (fs.existsSync(spool)) {
+    for (const name of fs.readdirSync(spool)) {
+      const file = path.join(spool, name)
+      if (name.endsWith('.json') && file !== activeFile) fs.unlinkSync(file)
+    }
+  }
+  db.exec(`DELETE FROM requests; DELETE FROM turned_away; DELETE FROM usage_polls; DELETE FROM usage_rollup; DELETE FROM usage_rollup_dirty;
     DELETE FROM usage_sessions; DELETE FROM usage_sessions_dirty`)
   for (const fn of clearedListeners) fn()
 }

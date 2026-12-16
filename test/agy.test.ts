@@ -138,7 +138,8 @@ describe('Reading Antigravity accounts through agy', { skip: process.platform !=
     cpa.auths = { [name]: { type: 'antigravity', email: 'a@example.com', access_token: 'access-1', refresh_token: 'refresh-1', expired: '2026-12-09T16:00:00Z', expires_in: 3599 } }
   })
 
-  test("runs agy with a home of the account's own, holding its access token only and none of the console's environment", async () => {
+  test("runs agy with a home of the account's own, holding its access token only and none of the console's environment", async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: NOW })
     await readNext(NOW)
     const run = Object.fromEntries(fs.readFileSync(runs, 'utf8').trim().split('\n').map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]))
     assert.equal(run.args, 'usage --json')

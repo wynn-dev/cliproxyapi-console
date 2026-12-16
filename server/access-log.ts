@@ -1,6 +1,6 @@
 import { readCpaConfig } from './cpa-config.ts'
 import { management } from './management.ts'
-import { db, onUsageRecords } from './usage.ts'
+import { db, onUsageCleared, onUsageRecords } from './usage.ts'
 
 /**
  * CPA writes no usage record for a request it turns away before any account serves it (every
@@ -17,6 +17,10 @@ import { db, onUsageRecords } from './usage.ts'
 db.exec(`
   CREATE TABLE IF NOT EXISTS access_log_cursor (id INTEGER PRIMARY KEY CHECK (id = 1), cursor TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS requests_short_id ON requests (substr(request_id, -8));
+  CREATE TABLE IF NOT EXISTS usage_pending (
+    ts INTEGER NOT NULL, request_id TEXT NOT NULL, endpoint TEXT NOT NULL, latency_ms INTEGER NOT NULL,
+    PRIMARY KEY (ts, request_id)
+  ) WITHOUT ROWID;
 `)
 
 // [2026-10-12 14:44:56] [25d0a0da] [warn ] [gin_logger.go:106] 429 |           1ms |       127.0.0.1 | POST    "/v1/messages"
@@ -28,7 +32,7 @@ const ACCESS_LINE = /^\[(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\] \[([0-9a-f]
  * an account being needed, so they are not turned away.
  */
 const GENERATION_PATH =
-  /^\/(?:openai\/)?v1(?:beta)?\/(?:messages|chat\/completions|completions|responses(?:\/compact)?)$|^\/backend-api\/codex\/responses(?:\/compact)?$|^\/v1(?:beta)?\/models\/[^/]+:(?:stream)?generateContent$/
+  /^\/(?:openai\/)?v1(?:beta)?\/(?:messages|chat\/completions|completions|responses(?:\/compact)?)$|^\/backend-api\/codex\/responses(?:\/compact)?$|^\/v1(?:beta)?\/models\/[^/]+:(?:streamGenerateContent|generateContent)$/
 const COOLDOWN_LINE = /^\[[^\]]+\] \[([0-9a-f]{8})\] .*auth unavailable: .* for model "([^"]+)" \(provider=([^)]*)\) are in cooldown/
 
 const UNITS: Record<string, number> = { h: 3_600_000, m: 60_000, s: 1000, ms: 1, µs: 0.001, us: 0.001, ns: 0.000001 }
@@ -72,6 +76,30 @@ const enrich = db.prepare(`
     reason = CASE WHEN reason = '' THEN ? ELSE reason END
   WHERE id = ?`)
 const forget = db.prepare('DELETE FROM turned_away WHERE request_id = ? AND ts > ?')
+const pending = db.prepare('INSERT OR IGNORE INTO usage_pending VALUES (?, ?, ?, ?)')
+const expire = db.prepare('DELETE FROM usage_pending WHERE ts < ?')
+const reconcile = db.prepare(`DELETE FROM usage_pending AS p WHERE p.ts <= ? AND EXISTS (
+  SELECT 1 FROM requests r WHERE substr(r.request_id, -8) = p.request_id
+    AND r.ts BETWEEN p.ts - p.latency_ms - 5000 AND p.ts + 5000
+    AND (r.endpoint IN ('', p.endpoint, substr(p.endpoint, 6))
+      OR (instr(r.endpoint, '*') > 0 AND p.endpoint GLOB substr(r.endpoint, 1, instr(r.endpoint, '*'))))
+)`)
+const peak = db.prepare(`SELECT MAX(missing) AS count FROM (
+  SELECT COUNT(*) OVER (ORDER BY ts RANGE 60000 PRECEDING) AS missing FROM usage_pending WHERE ts <= ?
+)`)
+
+function checkGaps() {
+  const now = Date.now()
+  expire.run(now - 3600_000)
+  reconcile.run(now - 60_000)
+  const { count } = peak.get(now - 60_000) as { count: number | null }
+  accessLog.usageGap = count && count >= 3 ? count : 0
+}
+
+onUsageCleared(() => {
+  db.exec('DELETE FROM usage_pending')
+  accessLog.usageGap = 0
+})
 
 // Attempts that were made after all get a usage record, often a few seconds after the log line.
 onUsageRecords((records) => {
@@ -97,9 +125,11 @@ function ingest(lines: string[]) {
     const status = Number(code)
     const cooldown = cooldowns.get(requestId)
     cooldowns.delete(requestId)
-    if (status < 400 || method !== 'POST' || !GENERATION_PATH.test(path)) continue
+    if (method !== 'POST' || !GENERATION_PATH.test(path)) continue
     // CPA logs local time, like the console's clock.
     const ts = new Date(+y, +mo - 1, +d, +h, +mi, +s).getTime()
+    if (status === 200) pending.run(ts, requestId, `${method} ${path}`, durationMs(latency))
+    if (status < 400) continue
     if (served.get(requestId, ts - 86_400_000)) continue
     const res = insert.run(ts, requestId, status, `${method} ${path}`, durationMs(latency), ip, cooldown?.model ?? '', cooldown?.provider ?? '', reasonFor(status, !!cooldown, ''))
     if (res.changes) added.push({ id: Number(res.lastInsertRowid), requestId, status })
@@ -158,7 +188,7 @@ async function addDetails(row: { id: number; requestId: string; status: number }
 
 const BATCH = 2000
 
-export const accessLog = { lastError: undefined as string | undefined }
+export const accessLog = { lastError: undefined as string | undefined, usageGap: 0 }
 
 async function poll() {
   const saved = (db.prepare('SELECT cursor FROM access_log_cursor').get() as { cursor: string } | undefined)?.cursor
@@ -173,9 +203,16 @@ async function poll() {
       throw new Error(error === 'logging to file disabled' ? 'Turn on "Log to file" in Settings to see turned-away requests.' : `CLIProxyAPI's log returned ${error ?? `HTTP ${res.status}`}`)
     }
     const page = (await res.json()) as { lines?: string[]; 'next-cursor'?: string }
-    added.push(...ingest(page.lines ?? []))
     const next = page['next-cursor']
-    if (next && next !== cursor) db.prepare('INSERT OR REPLACE INTO access_log_cursor (id, cursor) VALUES (1, ?)').run(next)
+    db.exec('BEGIN')
+    try {
+      added.push(...ingest(page.lines ?? []))
+      if (next && next !== cursor) db.prepare('INSERT OR REPLACE INTO access_log_cursor (id, cursor) VALUES (1, ?)').run(next)
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
     if (!cursor || !next || (page.lines?.length ?? 0) < BATCH) break
     cursor = next
   }
@@ -189,7 +226,11 @@ export function startAccessLog() {
     if (busy) return
     busy = true
     try {
-      await poll()
+      try {
+        await poll()
+      } finally {
+        checkGaps()
+      }
       accessLog.lastError = undefined
     } catch (err) {
       accessLog.lastError = err instanceof Error ? err.message : String(err)

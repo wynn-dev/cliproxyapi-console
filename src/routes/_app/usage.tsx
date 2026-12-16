@@ -240,17 +240,19 @@ function CollectorHealth() {
   const now = useNow(5_000)
   const c = data?.collector
   if (!c || data.process.state !== 'running') return null
-  const tone = c.lastError ? 'bad' : c.lastPollAt && now - c.lastPollAt < 60_000 ? 'good' : 'warn'
+  const gap = c.usageGap > 0
+  const tone = c.lastError ? 'bad' : gap || !c.lastPollAt || now - c.lastPollAt >= 60_000 ? 'warn' : 'good'
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span tabIndex={0} className="inline-flex items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground">
           <StatusDot tone={tone} />
-          {c.lastError ? 'Collector error' : c.lastPollAt ? `Synced ${fmtAgo(c.lastPollAt)}` : 'Waiting for first sync'}
+          {gap ? 'Possible usage gap' : c.lastError ? 'Collector error' : c.lastPollAt ? `Synced ${fmtAgo(c.lastPollAt)}` : 'Waiting for first sync'}
         </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-72">
-        {c.lastError ?? 'The console collects request records from CLIProxyAPI every 5 seconds and keeps them in its own database.'}
+        {gap && <p>In the last hour, {c.usageGap} successful generation requests in one minute had no matching usage records. Token and cost totals may be low.</p>}
+        {c.lastError ?? (!gap && 'The console collects request records from CLIProxyAPI every 5 seconds and keeps them in its own database.')}
       </TooltipContent>
     </Tooltip>
   )

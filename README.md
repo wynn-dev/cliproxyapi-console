@@ -196,6 +196,21 @@ CLIProxyAPI drops records it holds for more than an hour, so act on it before th
 alerts on the status code (set retries to 1, so one slow check doesn't alert); to also alert on stale usage, use an **HTTP(s) - Json Query** monitor with the query
 `status = "ok" and usage.stale = false` and expected value `true`.
 
+**Possible usage gap** on Usage, or `usage.gap: true` on the health endpoint, means at least three successful
+generation requests in a minute in the last hour still have no matching usage after a minute's grace. This needs
+CPA's file logging. The console compares short request IDs, endpoints and times against all attempts, including
+retries. Late records can clear the warning. Access logs alone can't confirm token counts or reconstruct costs.
+
+CPA removes each batch before sending it. The console streams replies without a short timeout to private files in
+`usage-spool/` in its data directory, then parses them and commits to `usage.db` before removing the files. It retries
+leftovers on startup and before each poll, deduplicating by execution ID (or a hash of the record for older CPA).
+Treat the spool like the database: raw replies can include client keys and headers. Clearing usage history also
+removes pending batches. Normal stops wait for the active poll. If a spool write fails, the console holds that
+batch in memory and pauses new fetches until it can write it. Graceful shutdown retries the write before exiting.
+A broken connection can still lose bytes CPA never delivered. The console retains incomplete replies and recovers
+complete records before a truncated tail. The `usage_polls` table keeps a day of poll and replay attempts, with
+times, counts fetched and newly committed, and errors by stage, without response bodies.
+
 ### Updating
 
 Every merge to `main` publishes a new build to the rolling `edge` release on GitHub, as `0.1.0-edge.N`. When a newer

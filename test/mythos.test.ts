@@ -134,6 +134,20 @@ describe('the merged catalog', () => {
     )
   })
 
+  test('copies Claude 5.5 specs without Mythos and defers to upstream 5.6 entries', () => {
+    const opus = { ...fable('claude-opus-5-5'), thinking: { zero_allowed: false } }
+    const sonnet = { ...fable('claude-sonnet-5-5'), thinking: { zero_allowed: true } }
+    const merged = mergeCatalog({ claude: [opus, sonnet] }, { mythos: false })
+    assert.deepEqual(merged.claude, [
+      opus,
+      { ...opus, id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6' },
+      sonnet,
+      { ...sonnet, id: 'claude-sonnet-5-6', display_name: 'Claude Sonnet 5.6' },
+    ])
+    const official = [opus, { id: 'claude-opus-5-6' }, sonnet, { id: 'claude-sonnet-5-6' }]
+    assert.deepEqual(mergeCatalog({ claude: official }, { mythos: false }).claude, official)
+  })
+
   test('adds gpt-6.3-astra where gpt-6.2-astra is listed, and drops out once upstream lists it', () => {
     const merged = mergeCatalog(upstream, { mythos: false })
     assert.equal(ids(merged).includes('claude-mythos-5'), false)

@@ -44,7 +44,7 @@ describe('fmtTokenBreakdown', () => {
   })
 })
 
-describe('Gemini pricing and model normalization', () => {
+describe('API pricing and model normalization', () => {
   test('normalizes prefixes, effort suffixes, dated previews and stable revisions', () => {
     assert.equal(normalizeModel('gemini-4-neon-high'), 'gemini-4-neon')
     assert.equal(normalizeModel('gemini-4-neon-low'), 'gemini-4-neon')
@@ -58,6 +58,18 @@ describe('Gemini pricing and model normalization', () => {
     // Existing Claude and OpenAI names stay unchanged.
     assert.equal(normalizeModel('claude-fable-5-2-20261101'), 'claude-fable-5.2')
     assert.equal(normalizeModel('gpt-5.1-codex-max'), 'gpt-5.1-codex-max')
+  })
+
+  test('prices Claude 5.6 input, output, cache writes and reads', () => {
+    for (const [model, input, output, write, read] of [
+      ['claude-opus-5-6', 4, 20, 5, 0.2],
+      ['claude-sonnet-5-6', 2, 10, 2.5, 0.1],
+    ] as const) {
+      assert.equal(apiValue(model, '', { ...none, uncached: M }), input)
+      assert.equal(apiValue(model, '', { ...none, output: M }), output)
+      assert.equal(apiValue(model, '', { ...none, cacheWrite: M }), write)
+      assert.equal(apiValue(model, '', { ...none, cacheRead: M }), read)
+    }
   })
 
   test('prices Gemini 4 Neon (including 5% cache read and effort variants)', () => {

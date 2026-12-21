@@ -80,6 +80,8 @@ export interface ExtraModel {
  * drops out automatically.
  */
 export const EXTRA_MODELS: readonly ExtraModel[] = [
+  { id: 'claude-opus-5-6', display_name: 'Claude Opus 5.6', copyFrom: 'claude-opus-5-5', sections: ['claude'] },
+  { id: 'claude-sonnet-5-6', display_name: 'Claude Sonnet 5.6', copyFrom: 'claude-sonnet-5-5', sections: ['claude'] },
   {
     id: 'gpt-6.3-astra',
     display_name: 'GPT 6.3 Astra',
@@ -145,7 +147,8 @@ export function mergeCatalog(upstream: unknown, { mythos = true } = {}): Catalog
         ...(extra.version && 'version' in base ? { version: extra.version } : {}),
         ...(extra.description && 'description' in base ? { description: extra.description } : {}),
       }
-      merged[section] = [...models.slice(0, at), added, ...models.slice(at)]
+      const insertAt = section === 'claude' ? at + 1 : at
+      merged[section] = [...models.slice(0, insertAt), added, ...models.slice(insertAt)]
     }
   }
   return merged

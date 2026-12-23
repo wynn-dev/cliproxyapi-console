@@ -818,7 +818,7 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
             >
               {valueText}
             </div>
-            <div className="mt-[22px] text-[36px] leading-none" style={{ color: INK.muted }}>
+            <div className="mt-[32px] text-[36px] leading-none" style={{ color: INK.muted }}>
               at public API prices
             </div>
           </div>
@@ -972,7 +972,7 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
           >
             {valueText}
           </div>
-          <div className="mt-[22px] text-[30px] leading-none" style={{ color: INK.muted }}>
+          <div className="mt-[32px] text-[30px] leading-none" style={{ color: INK.muted }}>
             at public API prices
           </div>
         </div>
@@ -1082,10 +1082,10 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
 
   if (size !== 'wide') {
     const isStory = size === 'story'
-    const barW = 32
+    const chartW = 936
     const gap = 7
+    const barW = (chartW - 23 * gap) / 24
     const chartH = isStory ? 340 : 280
-    const chartW = 24 * barW + 23 * gap // 929px inside 936px
 
     return (
       <div className="flex h-full flex-col justify-between">
@@ -1168,10 +1168,9 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
     )
   }
 
-  // Wide (1200×675): 24 × 38px bars + 23 × 7px gaps = 1073px (fits 1088px).
-  const barW = 38
+  const chartW = 1088
   const gap = 7
-  const chartW = 24 * barW + 23 * gap
+  const barW = (chartW - 23 * gap) / 24
   const chartH = 240
 
   return (
@@ -1454,7 +1453,7 @@ function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
             >
               {countText}
             </div>
-            <div className="mt-[22px] text-[36px] leading-none" style={{ color: INK.muted }}>
+            <div className="mt-[48px] text-[36px] leading-none" style={{ color: INK.muted }}>
               {sessions.count === 1 ? 'conversation' : 'conversations'}
             </div>
           </div>
@@ -1556,7 +1555,7 @@ function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
           >
             {countText}
           </div>
-          <div className="mt-[22px] text-[32px] leading-none" style={{ color: INK.muted }}>
+          <div className="mt-[48px] text-[32px] leading-none" style={{ color: INK.muted }}>
             {sessions.count === 1 ? 'conversation' : 'conversations'}
           </div>
         </div>

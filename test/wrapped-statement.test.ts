@@ -6,7 +6,9 @@ import {
   fmtDeltaPct,
   fmtDeltaPts,
   fmtHourLabel,
+  fmtLongDuration,
   fmtMultiple,
+  fmtPriceDate,
   formatGitHubPeriod,
   formatStatementPeriod,
   monthMarkersFor,
@@ -107,6 +109,11 @@ describe('Statement wrapped helpers', () => {
     assert.equal(fmtMultiple(154.8), '155×')
     assert.equal(fmtMultiple(6173), '6,173×')
     assert.equal(fmtMultiple(3.46), '3.5×')
+    assert.equal(fmtPriceDate('2026-10-01'), 'October 2026')
+    assert.equal(fmtLongDuration((7 * 24 + 22) * 3600 * 1000), '7 days 22 hours')
+    assert.equal(fmtLongDuration(24 * 3600 * 1000), '1 day')
+    assert.equal(fmtLongDuration((3 * 60 + 1) * 60 * 1000), '3 hours 1 minute')
+    assert.equal(fmtLongDuration(42 * 1000), '42 seconds')
 
     const s = baseSummary()
     const w = deriveWrapped(s, { from: s.from, days: 30 })

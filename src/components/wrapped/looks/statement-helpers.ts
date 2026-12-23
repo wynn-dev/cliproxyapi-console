@@ -156,7 +156,22 @@ export function fmtDollars(n: number): string {
 export function fmtPriceDate(iso: string): string {
   const d = new Date(`${iso}T00:00:00Z`)
   if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleDateString('en', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return d.toLocaleDateString('en', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
+/** Spell out a duration in plain English, e.g. "7 days 22 hours", "3 hours 15 minutes", "42 seconds". */
+export function fmtLongDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000))
+  const days = Math.floor(totalSeconds / 86_400)
+  const hours = Math.floor((totalSeconds % 86_400) / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  const plural = (n: number, unit: string) => `${n} ${n === 1 ? unit : `${unit}s`}`
+
+  if (days > 0) return hours > 0 ? `${plural(days, 'day')} ${plural(hours, 'hour')}` : plural(days, 'day')
+  if (hours > 0) return minutes > 0 ? `${plural(hours, 'hour')} ${plural(minutes, 'minute')}` : plural(hours, 'hour')
+  if (minutes > 0) return plural(minutes, 'minute')
+  return plural(seconds, 'second')
 }
 
 export function fmtMultiple(ratio: number): string {

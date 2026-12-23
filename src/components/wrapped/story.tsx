@@ -2,7 +2,7 @@ import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, XIcon } from 'l
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
-import { H, W } from '@/lib/wrapped'
+import { RATIO_SPECS, type SlideRatio } from './statement'
 import { SlideCanvas } from './canvas'
 
 /** How long each slide stays up before the next. */
@@ -11,6 +11,7 @@ const SLIDE_MS = 6000
 export interface StorySlide {
   id: string
   accent: string
+  footnote?: string
   content: React.ReactNode
 }
 
@@ -18,7 +19,18 @@ export interface StorySlide {
  * The slides one at a time, full screen, like a story: they advance on their own, a tap on the left
  * goes back and anywhere else forward. Arrows step, space pauses, Escape closes.
  */
-export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; month: string; onClose: () => void }) {
+export function StoryPlayer({
+  slides,
+  month,
+  ratio = 'wide',
+  onClose,
+}: {
+  slides: StorySlide[]
+  month: string
+  ratio?: SlideRatio
+  onClose: () => void
+}) {
+  const { width: W, height: H } = RATIO_SPECS[ratio]
   const [current, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
   const [scale, setScale] = useState(1)
@@ -41,7 +53,7 @@ export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; 
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [])
+  }, [W, H])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -102,7 +114,7 @@ export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; 
 
         <div className="relative overflow-hidden rounded-2xl shadow-2xl" style={{ width: W * scale, height: H * scale }}>
           <div key={slide.id} className="animate-in duration-500 fade-in zoom-in-95" style={{ width: W, height: H, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-            <SlideCanvas accent={slide.accent} month={month}>
+            <SlideCanvas ratio={ratio} accent={slide.accent} month={month} footnote={slide.footnote}>
               {slide.content}
             </SlideCanvas>
           </div>

@@ -1,516 +1,381 @@
-import {
-  ArrowDownRightIcon,
-  ArrowUpRightIcon,
-  BadgeDollarSignIcon,
-  CoinsIcon,
-  CompassIcon,
-  FlameIcon,
-  FootprintsIcon,
-  GemIcon,
-  HeartIcon,
-  MoonIcon,
-  PartyPopperIcon,
-  SunIcon,
-  SunriseIcon,
-  SunsetIcon,
-  ZapIcon,
-} from 'lucide-react'
-import { UnpricedNote, valueHeadline } from '@/components/share-card'
-import { fmtCompact, fmtDuration, fmtMs, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
+import { fmtCompact, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
 import { PRICES_AS_OF } from '@/lib/prices'
-import { providerLabel } from '@/lib/providers'
 import type { ShareSummary } from '@/lib/types'
-import { cn } from '@/lib/utils'
-import { DAY_PARTS, dayDate, type Award, type Personality, type Wrapped } from '@/lib/wrapped'
+import type { Wrapped } from '@/lib/wrapped'
+import type { GitHubContributionDay, GitHubContributions } from './github-fixture'
+import { STATEMENT, type SlideRatio } from './statement'
 
 /**
- * The wrapped slides. Each fills the 1072×491 content box of a 1200×675 slide; `--slide` is the
- * slide's accent color, set by the frame.
+ * Design C ("A printed statement") slides, composed natively for three ratios:
+ *   - Wide     (1200×675):  248px left gutter + 48px gap + 792px main stage
+ *   - Portrait (1080×1350): 936px vertical editorial sheet with Ledger left-column labels
+ *   - Story    (1080×1920): 936×1300 vertical editorial sheet strictly inside IG safe zone
+ *
+ * One signature spot colour (STATEMENT.spot) is used once per slide.
  */
 
-const MAX_ACCOUNTS = 5
-const ACCENT = 'var(--slide)'
+const fmtDollars = (n: number) =>
+  new Intl.NumberFormat('en', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(n)
 
-/** The accent mixed into the muted track: a heat level from 0 (empty) to 1 (the most). */
-const heat = (level: number) => (level <= 0 ? 'var(--muted)' : `color-mix(in oklab, ${ACCENT} ${Math.round(18 + level * 82)}%, var(--muted))`)
-
-/** Day `day` of the wrapped; all time spans years, so it says which. */
-const dayLabel = (w: Wrapped, day: number, opts: Intl.DateTimeFormatOptions = { month: 'long', day: 'numeric' }) =>
-  dayDate(w, day).toLocaleDateString('en', w.allTime ? { ...opts, year: 'numeric' } : opts)
-
-function Kicker({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="text-3xl font-medium" style={{ color: ACCENT }}>
-      {children}
-    </div>
-  )
+/** Format an ISO date like "2026-10-12" into plain English "Oct 2026". */
+function fmtPriceDate(iso: string) {
+  const d = new Date(`${iso}T00:00:00Z`)
+  if (Number.isNaN(d.getTime())) return iso
+  return d.toLocaleDateString('en', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 
-function Big({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <div className={cn('text-[120px] leading-none font-semibold tracking-tight', className)}>{children}</div>
+function fmtShare(part: number, total: number) {
+  if (!total || part <= 0) return '0%'
+  const pct = (part / total) * 100
+  if (pct < 0.5) return '<1%'
+  return `${Math.round(pct)}%`
 }
 
-/** The cover, and the image behind "Copy link": the month (or all time) in one slide. */
-export function SummarySlide({ s, w }: { s: ShareSummary; w: Wrapped }) {
+function fmtMultiple(ratio: number) {
+  if (ratio >= 10) return `${Math.round(ratio)}×`
+  return `${ratio.toFixed(1)}×`
+}
+
+function GutterHeader({ title, period }: { title: string; period: string }) {
   return (
-    <div className="flex h-full flex-col justify-between">
-      <div className="space-y-4">
-        <Kicker>{w.allTime ? 'All time' : 'This month'} through the proxy</Kicker>
-        <div className="flex items-baseline gap-12">
-          <div>
-            <Big>{fmtCompact(s.tokens)}</Big>
-            <div className="mt-2 text-3xl text-muted-foreground">tokens</div>
-          </div>
-          <div>
-            <Big>{fmtCompact(s.requests)}</Big>
-            <div className="mt-2 text-3xl text-muted-foreground">requests</div>
-          </div>
-        </div>
+    <div>
+      <div className="text-[32px] font-medium leading-[1.12] tracking-[-0.025em]" style={{ color: STATEMENT.ink }}>
+        {title}
       </div>
-      <div className="space-y-4">
-        <div className="text-4xl font-semibold tracking-tight">{valueHeadline(s.value, s.planPrice, w.allTime ? 'all time' : 'this month')}</div>
-        <div className="flex gap-10 text-2xl text-muted-foreground">
-          <span>
-            Top model <span className="font-medium text-foreground">{s.topModel?.model ?? '—'}</span>
-          </span>
-          <span>
-            Cache hit rate <span className="font-medium text-foreground">{fmtPercent(s.cacheHitRate)}</span>
-          </span>
-        </div>
-        <UnpricedNote summary={s} className="text-xl text-muted-foreground" />
+      <div className="mt-[10px] text-[22px] leading-[1.2]" style={{ color: STATEMENT.muted }}>
+        {period}
       </div>
     </div>
   )
 }
 
-/** This month against the one before, when that one had traffic too. */
-export function VersusSlide({ s, prev, prevName }: { s: ShareSummary; prev: ShareSummary; prevName: string }) {
-  const change = (now: number, before: number) => (before ? now / before - 1 : null)
-  const tokens = change(s.tokens, prev.tokens)
-  const rows = [
-    { label: 'Tokens', now: fmtCompact(s.tokens), before: fmtCompact(prev.tokens), change: tokens },
-    { label: 'Requests', now: fmtCompact(s.requests), before: fmtCompact(prev.requests), change: change(s.requests, prev.requests) },
-    { label: 'Value at API prices', now: fmtUsd(s.value), before: fmtUsd(prev.value), change: change(s.value, prev.value) },
-  ]
-  const up = (tokens ?? 0) >= 0
+function VerticalMasthead({ title, period }: { title: string; period: string }) {
   return (
-    <div className="flex h-full flex-col justify-between">
-      <div className="space-y-4">
-        <Kicker>Compared to {prevName}</Kicker>
-        <div className="flex items-center gap-6">
-          <Big>{tokens == null ? '—' : `${up ? '+' : '−'}${fmtPercent(Math.abs(tokens), 0)}`}</Big>
-          {tokens != null && (up ? <ArrowUpRightIcon className="size-28" style={{ color: ACCENT }} /> : <ArrowDownRightIcon className="size-28 text-muted-foreground" />)}
-        </div>
-        <div className="text-3xl text-muted-foreground">{up ? 'more tokens than the month before' : 'fewer tokens than the month before'}</div>
+    <div className="flex items-baseline justify-between gap-[24px]">
+      <div className="text-[34px] font-medium leading-none tracking-[-0.025em]" style={{ color: STATEMENT.ink }}>
+        {title}
       </div>
-      <div className="grid grid-cols-3 gap-6">
-        {rows.map((r) => (
-          <div key={r.label} className="space-y-1 rounded-2xl bg-muted/60 p-6">
-            <div className="text-xl text-muted-foreground">{r.label}</div>
-            <div className="text-4xl font-semibold tracking-tight tabular">{r.now}</div>
-            <div className="text-xl text-muted-foreground tabular">
-              from {r.before}
-              {r.change != null && ` · ${r.change >= 0 ? '+' : '−'}${fmtPercent(Math.abs(r.change), 0)}`}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-export function ValueSlide({ s, w, name }: { s: ShareSummary; w: Wrapped; name: string }) {
-  // All time against what the plan cost over every month it spans.
-  const cost = s.planPrice && s.planPrice * w.months
-  return (
-    <div className="flex h-full flex-col justify-center gap-6">
-      <Kicker>{name} at API prices</Kicker>
-      <div className="text-[140px] leading-none font-semibold tracking-tight">{fmtUsd(s.value)}</div>
-      {s.planPrice && <div className="text-4xl">{valueHeadline(s.value, s.planPrice, w.allTime ? 'all time' : 'this month')}</div>}
-      {cost && s.value > cost && (
-        <div className="text-3xl text-muted-foreground">
-          {(s.value / cost).toFixed(1)}× {w.allTime ? `what the plan cost over ${w.months === 1 ? '1 month' : `${w.months} months`}` : 'what the plan costs'}
-        </div>
-      )}
-      <div className="space-y-1 text-xl text-muted-foreground">
-        <div>At public API list prices as of {PRICES_AS_OF}</div>
-        <UnpricedNote summary={s} className="" />
-      </div>
-    </div>
-  )
-}
-
-function Bars({ rows }: { rows: { label: string; value: number; hint: string }[] }) {
-  const max = rows[0]?.value || 1
-  return (
-    <div className="space-y-5">
-      {rows.map((r, i) => (
-        <div key={i} className="space-y-2">
-          <div className="flex items-baseline justify-between gap-6 text-3xl">
-            <span className="truncate font-medium">{r.label}</span>
-            <span className="tabular shrink-0 text-muted-foreground">{r.hint}</span>
-          </div>
-          <div className="h-3 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full" style={{ width: `${(r.value / max) * 100}%`, background: ACCENT }} />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}
-
-export function ModelsSlide({ s }: { s: ShareSummary }) {
-  return (
-    <div className="flex h-full flex-col gap-10">
-      <Kicker>Top models by tokens</Kicker>
-      <Bars rows={s.topModels.map((m) => ({ label: m.model, value: m.tokens, hint: `${fmtCompact(m.tokens)} · ${fmtPercent(s.tokens ? m.tokens / s.tokens : null, 0)}` }))} />
-    </div>
-  )
-}
-
-const STACK_COLORS = ['var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)']
-
-/** Providers as one split bar, and the tools that sent the traffic. */
-export function StackSlide({ s }: { s: ShareSummary }) {
-  const total = s.providers.reduce((a, p) => a + p.tokens, 0) || 1
-  const tools = s.clients.slice(0, 4)
-  return (
-    <div className="flex h-full flex-col gap-10">
-      <Kicker>Your stack</Kicker>
-      {s.providers.length > 0 && (
-        <div className="space-y-4">
-          <div className="flex h-16 overflow-hidden rounded-2xl">
-            {s.providers.map((p, i) => (
-              <div key={p.name} style={{ width: `${(p.tokens / total) * 100}%`, background: STACK_COLORS[i] }} />
-            ))}
-          </div>
-          <div className="flex flex-wrap gap-x-10 gap-y-2 text-3xl">
-            {s.providers.map((p, i) => (
-              <span key={p.name} className="flex items-center gap-3">
-                <span className="size-5 rounded-md" style={{ background: STACK_COLORS[i] }} />
-                <span className="font-medium">{providerLabel(p.name)}</span>
-                <span className="text-muted-foreground tabular">{fmtPercent(p.tokens / total, 0)}</span>
-              </span>
-            ))}
-          </div>
-        </div>
-      )}
-      {tools.length > 0 && (
-        <div className="space-y-4">
-          <div className="text-2xl text-muted-foreground">Sent from</div>
-          <div className="grid grid-cols-2 gap-x-12 gap-y-4">
-            {tools.map((t, i) => (
-              <div key={t.name} className="flex items-baseline justify-between gap-4 border-b pb-3 text-3xl">
-                <span className="truncate font-medium">
-                  <span className="mr-3 text-muted-foreground tabular">{i + 1}</span>
-                  {t.name}
-                </span>
-                <span className="shrink-0 text-muted-foreground tabular">{fmtCompact(t.tokens)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-export function CacheSlide({ s }: { s: ShareSummary }) {
-  return (
-    <div className="flex h-full flex-col justify-center gap-6">
-      <Kicker>Cache hit rate</Kicker>
-      <div className="text-[160px] leading-none font-semibold tracking-tight">{fmtPercent(s.cacheHitRate)}</div>
-      <div className="text-3xl text-muted-foreground">of input tokens were read from the prompt cache</div>
-    </div>
-  )
-}
-
-/** At most this many bars: past it, each bar adds up a few days. */
-const MAX_BARS = 120
-
-export function BusiestDaySlide({ w }: { w: Wrapped }) {
-  const per = Math.ceil(w.perDay.length / MAX_BARS)
-  const bars = Array.from({ length: Math.ceil(w.perDay.length / per) }, (_, i) => w.perDay.slice(i * per, (i + 1) * per).reduce((a, b) => a + b, 0))
-  const busiest = Math.floor(w.busiest / per)
-  // The tallest bar, not the busiest day's: a few quieter days can add up to more than it.
-  const max = Math.max(1, ...bars)
-  return (
-    <div className="flex h-full flex-col gap-6">
-      <Kicker>Busiest day</Kicker>
-      <div>
-        <div className="text-7xl font-semibold tracking-tight">{dayLabel(w, w.busiest, { weekday: 'long', month: 'long', day: 'numeric' })}</div>
-        <div className="mt-3 text-3xl text-muted-foreground">{fmtNumber(w.perDay[w.busiest])} tokens</div>
-      </div>
-      <div className={cn('flex min-h-0 flex-1 items-end', bars.length > 31 ? 'gap-0.5' : 'gap-1.5')}>
-        {bars.map((n, i) => (
-          <div key={i} className={cn('flex-1 rounded-t', i !== busiest && 'bg-muted')} style={{ height: `${Math.max(2, (n / max) * 100)}%`, background: i === busiest ? ACCENT : undefined }} />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-const PERSONALITY_ICONS: Record<Personality, React.ComponentType<{ className?: string; style?: React.CSSProperties }>> = {
-  'early-bird': SunriseIcon,
-  daytime: SunIcon,
-  evening: SunsetIcon,
-  'night-owl': MoonIcon,
-}
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const hourLabel = (h: number) => (h === 0 ? '12 am' : h === 12 ? '12 pm' : h < 12 ? `${h} am` : `${h - 12} pm`)
-
-/** When in the week the tokens came: a weekday × hour heatmap, the part of the day that wins, and the peak hour. */
-export function RhythmSlide({ w }: { w: Wrapped }) {
-  const max = Math.max(1, ...w.grid.flat())
-  const part = DAY_PARTS[w.personality.id]
-  const Icon = PERSONALITY_ICONS[w.personality.id]
-  const peak = w.peak && new Date(w.peak.t)
-  return (
-    <div className="flex h-full flex-col gap-7">
-      <div className="flex items-start justify-between gap-8">
-        <div className="space-y-2">
-          <Kicker>Your rhythm</Kicker>
-          <div className="flex items-center gap-4 text-7xl font-semibold tracking-tight">
-            <Icon className="size-16" style={{ color: ACCENT }} />
-            {part.title}
-          </div>
-          <div className="text-2xl text-muted-foreground">{part.line(fmtPercent(w.personality.share, 0))}</div>
-        </div>
-        {peak && (
-          <div className="shrink-0 rounded-2xl bg-muted/60 px-6 py-4 text-right">
-            <div className="text-xl text-muted-foreground">Peak hour</div>
-            <div className="text-3xl font-semibold tracking-tight">
-              {peak.toLocaleDateString('en', w.allTime ? { month: 'short', day: 'numeric', year: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric' })},{' '}
-              {hourLabel(peak.getHours())}
-            </div>
-            <div className="text-xl text-muted-foreground tabular">{fmtCompact(w.peak!.tokens)} tokens in one hour</div>
-          </div>
-        )}
-      </div>
-      <div className="grid grid-cols-[64px_repeat(24,minmax(0,1fr))] gap-1">
-        {w.grid.map((row, d) => (
-          <div key={d} className="contents">
-            <div className="flex items-center text-lg text-muted-foreground">{WEEKDAYS[d]}</div>
-            {row.map((n, h) => (
-              <div key={h} className="h-7 rounded-[5px]" style={{ background: heat(n / max) }} />
-            ))}
-          </div>
-        ))}
-        <div />
-        {Array.from({ length: 24 }, (_, h) => (
-          <div key={h} className="text-base whitespace-nowrap text-muted-foreground">
-            {h % 6 === 0 ? hourLabel(h) : ''}
-          </div>
-        ))}
+      <div className="text-[26px] leading-none" style={{ color: STATEMENT.muted }}>
+        {period}
       </div>
     </div>
   )
 }
 
 /**
- * The month as a calendar, colored by tokens, with the longest run of active days outlined. `of` is
- * the days so far. All time has no month to lay out, so it shows its weeks as columns instead.
+ * 1. Cover: total tokens for the period, plus the key facts worth posting.
+ * Single spot colour: the API value figure.
  */
-export function CalendarSlide({ w, of }: { w: Wrapped; of: number }) {
-  const max = Math.max(1, ...w.perDay)
-  const cells = [...Array.from({ length: w.firstWeekday }, () => null), ...w.perDay.map((n, i) => ({ n, i }))]
-  const inStreak = (i: number) => w.streak.days > 1 && i >= w.streak.start && i <= w.streak.end
-  const short = { month: 'short', day: 'numeric' } as const
-  return (
-    <div className="flex h-full items-center justify-between gap-12">
-      <div className="space-y-8">
-        <Kicker>Showing up</Kicker>
+export function SummarySlide({ s, period, ratio = 'wide' }: { s: ShareSummary; period: string; ratio?: SlideRatio }) {
+  const tokenText = fmtCompact(s.tokens)
+  const valueText = fmtUsd(s.value)
+  const topShare = s.topModel && s.tokens ? fmtShare(s.topModel.tokens, s.tokens) : null
+
+  if (ratio !== 'wide') {
+    const isStory = ratio === 'story'
+    const heroSize = tokenText.length >= 7 ? 188 : tokenText.length >= 6 ? (isStory ? 228 : 220) : isStory ? 256 : 246
+    const rowValueSize = valueText.length >= 10 ? 68 : valueText.length >= 8 ? 82 : 94
+
+    return (
+      <div className="flex h-full flex-col justify-between">
         <div>
-          <Big>
-            {w.activeDays}
-            <span className="text-6xl text-muted-foreground">/{of}</span>
-          </Big>
-          <div className="mt-3 text-3xl text-muted-foreground">
-            days with traffic{w.allTime ? <> <span className="whitespace-nowrap">since {dayLabel(w, 0, short)}</span></> : of < w.perDay.length && ' so far'}
+          <VerticalMasthead title="Usage statement" period={period} />
+          <div style={{ marginTop: isStory ? 92 : 76 }}>
+            <div
+              className="font-semibold leading-[0.86] tracking-[-0.055em] tabular"
+              style={{ fontSize: heroSize, color: STATEMENT.ink }}
+            >
+              {tokenText}
+            </div>
+            <div className="mt-[26px] text-[34px] leading-none tracking-[-0.015em]" style={{ color: STATEMENT.muted }}>
+              tokens processed
+            </div>
           </div>
         </div>
-        {w.streak.days > 1 && (
-          <div className="flex items-center gap-4">
-            <FlameIcon className="size-12" style={{ color: ACCENT }} />
-            <div>
-              <div className="text-4xl font-semibold tracking-tight">{w.streak.days}-day streak</div>
-              <div className="text-2xl text-muted-foreground">
-                {dayLabel(w, w.streak.start, short)} – {dayLabel(w, w.streak.end, short)}
-              </div>
+
+        <div className="flex flex-col pb-[12px]" style={{ gap: isStory ? 54 : 44 }}>
+          <div className="flex items-baseline justify-between gap-[36px]">
+            <div className="shrink-0 text-[28px] leading-none" style={{ color: STATEMENT.muted }}>
+              At API prices
+            </div>
+            <div
+              className="text-right font-semibold leading-[0.9] tracking-[-0.045em] tabular"
+              style={{ fontSize: rowValueSize, color: STATEMENT.spot }}
+            >
+              {valueText}
             </div>
           </div>
-        )}
-      </div>
-      {w.allTime ? (
-        <Weeks w={w} cells={cells} max={max} inStreak={inStreak} />
-      ) : (
-        <div className="grid shrink-0 grid-cols-7 gap-2.5">
-          {WEEKDAYS.map((d) => (
-            <div key={d} className="pb-1 text-center text-lg text-muted-foreground">
-              {d.slice(0, 2)}
+
+          <div className="flex items-baseline justify-between gap-[36px]">
+            <div className="shrink-0 text-[28px] leading-none" style={{ color: STATEMENT.muted }}>
+              Requests
             </div>
-          ))}
-          {cells.map((c, k) =>
-            c ? (
-              <div
-                key={k}
-                className={cn('flex size-[54px] items-center justify-center rounded-xl text-lg tabular', c.n / max > 0.6 ? 'text-white' : 'text-muted-foreground')}
-                style={{ background: heat(c.n / max), boxShadow: inStreak(c.i) ? `inset 0 0 0 3px ${ACCENT}` : undefined }}
-              >
-                {c.i + 1}
+            <div
+              className="text-right font-semibold leading-[0.9] tracking-[-0.045em] tabular"
+              style={{ fontSize: rowValueSize, color: STATEMENT.ink }}
+            >
+              {fmtCompact(s.requests)}
+            </div>
+          </div>
+
+          <div className="flex items-baseline justify-between gap-[36px]">
+            <div className="shrink-0 text-[28px] leading-none" style={{ color: STATEMENT.muted }}>
+              {s.cacheHitRate != null ? 'Cached input' : 'Output tokens'}
+            </div>
+            <div
+              className="text-right font-semibold leading-[0.9] tracking-[-0.045em] tabular"
+              style={{ fontSize: rowValueSize, color: STATEMENT.ink }}
+            >
+              {s.cacheHitRate != null ? fmtPercent(s.cacheHitRate) : fmtCompact(s.output)}
+            </div>
+          </div>
+
+          {s.topModel && (
+            <div className="flex items-start justify-between gap-[40px]">
+              <div className="shrink-0 pt-[8px] text-[28px] leading-none" style={{ color: STATEMENT.muted }}>
+                Top model
               </div>
-            ) : (
-              <div key={k} />
-            ),
+              <div className="min-w-0 max-w-[660px] text-right">
+                <div
+                  className="line-clamp-2 break-words text-[44px] font-medium leading-[1.12] tracking-[-0.025em]"
+                  style={{ color: STATEMENT.ink }}
+                >
+                  {s.topModel.model}
+                </div>
+                {topShare && (
+                  <div className="mt-[10px] text-[25px] leading-none tabular" style={{ color: STATEMENT.muted }}>
+                    {topShare} of tokens
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
-      )}
-    </div>
-  )
-}
-
-/** Width the week columns share, beside the numbers. */
-const WEEKS_WIDTH = 600
-
-/** All time's calendar: a column per week, Monday on top, months named above the week they start in. */
-function Weeks({ w, cells, max, inStreak }: { w: Wrapped; cells: ({ n: number; i: number } | null)[]; max: number; inStreak: (i: number) => boolean }) {
-  const weeks = Array.from({ length: Math.ceil(cells.length / 7) }, (_, k) => cells.slice(k * 7, k * 7 + 7))
-  // Down to 2px squares a pixel apart, which fits about four years.
-  const gap = weeks.length > 60 ? 1 : weeks.length > 20 ? 2 : 6
-  const size = Math.max(2, Math.min(54, Math.floor((WEEKS_WIDTH + gap) / weeks.length) - gap))
-  // Each month named over the week of its 1st, and the first week too; a name needs about 40px of room.
-  const starts = weeks.flatMap((week, k) => {
-    const c = week.find((c) => c && (k === 0 || dayDate(w, c.i).getDate() === 1))
-    return c ? [{ k, name: dayDate(w, c.i).toLocaleDateString('en', { month: 'short' }) }] : []
-  })
-  const labels = new Map(starts.filter((m, j) => (j === 0 ? (starts[1]?.k ?? Infinity) : m.k - starts[j - 1].k) * (size + gap) >= 40).map((m) => [m.k, m.name]))
-  return (
-    <div className="flex shrink-0 gap-3">
-      <div className="flex flex-col pt-8" style={{ gap }}>
-        {WEEKDAYS.map((d, i) => (
-          <div key={d} className="flex items-center text-lg text-muted-foreground" style={{ height: size }}>
-            {size >= 18 || i % 2 === 0 ? d.slice(0, 2) : ''}
-          </div>
-        ))}
       </div>
-      <div className="flex" style={{ gap }}>
-        {weeks.map((week, k) => (
-          <div key={k} className="flex flex-col" style={{ gap, width: size }}>
-            <div className="h-8 overflow-visible text-lg whitespace-nowrap text-muted-foreground" style={{ marginBottom: -gap }}>
-              {labels.get(k)}
+    )
+  }
+
+  const heroSize = tokenText.length >= 7 ? 168 : 202
+  const statSize = valueText.length >= 10 ? 48 : valueText.length >= 9 ? 54 : 66
+
+  return (
+    <div className="grid h-full grid-cols-[248px_1fr] gap-x-[48px]">
+      <div className="flex min-w-0 flex-col justify-between pb-[8px]">
+        <GutterHeader title="Usage statement" period={period} />
+        {s.topModel && (
+          <div className="min-w-0">
+            <div className="text-[20px] leading-none" style={{ color: STATEMENT.muted }}>
+              Top model
             </div>
-            {week.map((c, d) =>
-              c ? (
-                <div
-                  key={d}
-                  style={{
-                    height: size,
-                    borderRadius: Math.max(1, size / 5),
-                    background: heat(c.n / max),
-                    boxShadow: inStreak(c.i) ? `inset 0 0 0 ${size >= 18 ? 3 : 1}px ${ACCENT}` : undefined,
-                  }}
-                />
-              ) : (
-                <div key={d} style={{ height: size }} />
-              ),
+            <div
+              className="mt-[10px] line-clamp-2 break-words text-[25px] font-medium leading-[1.18] tracking-[-0.02em]"
+              style={{ color: STATEMENT.ink }}
+            >
+              {s.topModel.model}
+            </div>
+            {topShare && (
+              <div className="mt-[8px] text-[20px] leading-none tabular" style={{ color: STATEMENT.muted }}>
+                {topShare} of tokens
+              </div>
             )}
           </div>
-        ))}
+        )}
+      </div>
+
+      <div className="flex min-w-0 flex-col justify-between pb-[8px]">
+        <div className="pt-[2px]">
+          <div
+            className="font-semibold leading-[0.85] tracking-[-0.055em] tabular"
+            style={{ fontSize: heroSize, color: STATEMENT.ink }}
+          >
+            {tokenText}
+          </div>
+          <div className="mt-[22px] text-[28px] leading-none tracking-[-0.015em]" style={{ color: STATEMENT.muted }}>
+            tokens processed
+          </div>
+        </div>
+
+        <div className="grid grid-cols-[1.35fr_1fr_1fr] gap-x-[28px]">
+          <div className="min-w-0">
+            <div
+              className="font-semibold leading-[0.94] tracking-[-0.04em] tabular"
+              style={{ fontSize: statSize, color: STATEMENT.spot }}
+            >
+              {valueText}
+            </div>
+            <div className="mt-[12px] text-[21px] leading-none" style={{ color: STATEMENT.muted }}>
+              at API prices
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div
+              className="font-semibold leading-[0.94] tracking-[-0.04em] tabular"
+              style={{ fontSize: statSize, color: STATEMENT.ink }}
+            >
+              {fmtCompact(s.requests)}
+            </div>
+            <div className="mt-[12px] text-[21px] leading-none" style={{ color: STATEMENT.muted }}>
+              requests
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div
+              className="font-semibold leading-[0.94] tracking-[-0.04em] tabular"
+              style={{ fontSize: statSize, color: STATEMENT.ink }}
+            >
+              {s.cacheHitRate != null ? fmtPercent(s.cacheHitRate) : fmtCompact(s.output)}
+            </div>
+            <div className="mt-[12px] text-[21px] leading-none" style={{ color: STATEMENT.muted }}>
+              {s.cacheHitRate != null ? 'cached input' : 'output tokens'}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   )
 }
 
-export function ConversationsSlide({ s }: { s: ShareSummary }) {
-  const l = s.sessions.longest
-  return (
-    <div className="flex h-full flex-col justify-between">
-      <div className="space-y-4">
-        <Kicker>Conversations</Kicker>
-        <Big>{fmtNumber(s.sessions.count)}</Big>
-        <div className="text-3xl text-muted-foreground">
-          conversations, {fmtNumber(Math.round(s.sessions.requests / Math.max(1, s.sessions.count)))} requests each on average
+/**
+ * 2. Models: what the tokens went to.
+ * Flat architectural ink bars directly on archival paper (no background tracks);
+ * single spot colour on the #1 model bar.
+ */
+export function ModelsSlide({ s, period, ratio = 'wide' }: { s: ShareSummary; period: string; ratio?: SlideRatio }) {
+  const models = s.topModels.slice(0, 5)
+  const total = s.tokens || 1
+  const lead = models[0]
+  const leadShare = lead ? fmtShare(lead.tokens, total) : '—'
+
+  if (ratio !== 'wide') {
+    const isStory = ratio === 'story'
+    return (
+      <div className="flex h-full flex-col justify-between">
+        <div>
+          <VerticalMasthead title="Models" period={period} />
+          {lead && (
+            <div style={{ marginTop: isStory ? 64 : 52 }}>
+              <div
+                className="text-[156px] font-semibold leading-[0.86] tracking-[-0.055em] tabular"
+                style={{ color: STATEMENT.ink }}
+              >
+                {leadShare}
+              </div>
+              <div className="mt-[22px] text-[28px] leading-snug" style={{ color: STATEMENT.muted }}>
+                of {fmtCompact(s.tokens)} tokens went to{' '}
+                <span className="font-medium" style={{ color: STATEMENT.ink }}>
+                  {lead.model}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col pb-[16px]" style={{ gap: isStory ? 44 : 38 }}>
+          {models.map((m, i) => {
+            const share = m.tokens / total
+            const barPct = Math.max(1.2, Math.min(100, share * 100))
+            return (
+              <div key={m.model} className="min-w-0">
+                <div className="flex items-baseline justify-between gap-[24px]">
+                  <span
+                    className={
+                      i === 0
+                        ? 'min-w-0 flex-1 truncate text-[32px] font-semibold leading-[1.15] tracking-[-0.02em]'
+                        : 'min-w-0 flex-1 truncate text-[30px] font-medium leading-[1.15] tracking-[-0.02em]'
+                    }
+                    style={{ color: STATEMENT.ink }}
+                  >
+                    {m.model}
+                  </span>
+                  <div className="flex shrink-0 items-baseline gap-[24px] tabular">
+                    <span className="text-[30px] font-medium leading-none" style={{ color: STATEMENT.ink }}>
+                      {fmtCompact(m.tokens)}
+                    </span>
+                    <span className="w-[82px] text-right text-[30px] leading-none" style={{ color: STATEMENT.muted }}>
+                      {fmtShare(m.tokens, total)}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-[14px] h-[28px] w-full">
+                  <div
+                    className="h-full rounded-[3px]"
+                    style={{
+                      width: `${barPct}%`,
+                      minWidth: 12,
+                      backgroundColor: i === 0 ? STATEMENT.spot : STATEMENT.ink,
+                    }}
+                  />
+                </div>
+              </div>
+            )
+          })}
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-6">
-        {l && (
-          <div className="col-span-2 space-y-1 rounded-2xl bg-muted/60 p-6">
-            <div className="text-xl text-muted-foreground">The longest one</div>
-            <div className="text-4xl font-semibold tracking-tight">
-              {fmtNumber(l.requests)} requests{l.ms >= 60_000 && ` over ${fmtDuration(l.ms)}`}
+    )
+  }
+
+  return (
+    <div className="grid h-full grid-cols-[248px_1fr] gap-x-[48px]">
+      <div className="flex min-w-0 flex-col justify-between pb-[8px]">
+        <GutterHeader title="Models" period={period} />
+        {lead && (
+          <div className="min-w-0">
+            <div
+              className="text-[98px] font-semibold leading-[0.86] tracking-[-0.055em] tabular"
+              style={{ color: STATEMENT.ink }}
+            >
+              {leadShare}
             </div>
-            <div className="text-xl text-muted-foreground tabular">{fmtCompact(l.tokens)} tokens</div>
+            <div className="mt-[16px] text-[22px] leading-[1.2]" style={{ color: STATEMENT.muted }}>
+              top model share
+            </div>
           </div>
         )}
-        <div className="space-y-1 rounded-2xl bg-muted/60 p-6">
-          <div className="text-xl text-muted-foreground">Compactions</div>
-          <div className="text-4xl font-semibold tracking-tight tabular">{fmtNumber(s.sessions.compactions)}</div>
-          <div className="text-xl text-muted-foreground">context squeezed to keep going</div>
-        </div>
       </div>
-    </div>
-  )
-}
 
-/** The month (or all time) in comparisons: novels written, War and Peace read, years of reading. */
-export function NumbersSlide({ s, w }: { s: ShareSummary; w: Wrapped }) {
-  const n = w.numbers
-  const many = (x: number) => (x >= 10 ? fmtNumber(Math.round(x)) : x >= 1 ? x.toFixed(1) : x.toFixed(2))
-  const items = [
-    { big: many(n.novels), line: `novels' worth of words written by the models (${fmtCompact(s.output)} output tokens)` },
-    { big: `${many(n.warAndPeace)}×`, line: 'War and Peace, counting everything read and written' },
-    n.readingYears >= 1
-      ? { big: `${many(n.readingYears)} yrs`, line: 'for one person to read it all, nonstop' }
-      : { big: `${fmtNumber(Math.round(n.readingYears * 365))} days`, line: 'for one person to read it all, nonstop' },
-    s.avgTtft
-      ? { big: fmtMs(s.avgTtft), line: 'to the first token, on average' }
-      : { big: fmtNumber(Math.round(n.perActiveDay)), line: 'requests on an active day' },
-  ]
-  return (
-    <div className="flex h-full flex-col gap-10">
-      <Kicker>By the numbers</Kicker>
-      <div className="grid flex-1 grid-cols-2 gap-x-14 gap-y-8">
-        {items.map((it) => (
-          <div key={it.line} className="space-y-2">
-            <div className="text-7xl font-semibold tracking-tight tabular">{it.big}</div>
-            <div className="text-2xl leading-snug text-muted-foreground">{it.line}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
-
-const AWARD_ICONS: Record<string, React.ComponentType<{ className?: string; style?: React.CSSProperties }>> = {
-  billion: GemIcon,
-  'hundred-million': CoinsIcon,
-  value: BadgeDollarSignIcon,
-  cache: ZapIcon,
-  streak: FlameIcon,
-  marathon: FootprintsIcon,
-  weekend: PartyPopperIcon,
-  loyal: HeartIcon,
-  explorer: CompassIcon,
-  ...PERSONALITY_ICONS,
-}
-
-export function AwardsSlide({ awards, allTime }: { awards: Award[]; allTime: boolean }) {
-  return (
-    <div className="flex h-full flex-col gap-8">
-      <Kicker>{allTime ? 'All-time awards' : "This month's awards"}</Kicker>
-      <div className="grid min-h-0 flex-1 grid-cols-2 gap-5">
-        {awards.map((a, i) => {
-          const Icon = AWARD_ICONS[a.id] ?? GemIcon
-          const color = STACK_COLORS[i % STACK_COLORS.length]
+      <div className="flex min-w-0 flex-col justify-between py-[4px]">
+        {models.map((m, i) => {
+          const share = m.tokens / total
+          const barPct = Math.max(1.2, Math.min(100, share * 100))
           return (
-            <div
-              key={a.id}
-              className="flex min-w-0 flex-col justify-center gap-3 rounded-2xl p-6"
-              style={{ background: `color-mix(in oklab, ${color} 14%, var(--card))`, boxShadow: `inset 0 0 0 2px color-mix(in oklab, ${color} 35%, transparent)` }}
-            >
-              <Icon className="size-12" style={{ color }} />
-              <div className="truncate text-4xl font-semibold tracking-tight">{a.title}</div>
-              <div className="truncate text-xl text-muted-foreground">{a.line}</div>
+            <div key={m.model} className="min-w-0">
+              <div className="flex items-baseline justify-between gap-[24px]">
+                <span
+                  className={
+                    i === 0
+                      ? 'min-w-0 flex-1 truncate text-[29px] font-semibold leading-[1.15] tracking-[-0.02em]'
+                      : 'min-w-0 flex-1 truncate text-[27px] font-medium leading-[1.15] tracking-[-0.02em]'
+                  }
+                  style={{ color: STATEMENT.ink }}
+                >
+                  {m.model}
+                </span>
+                <div className="flex shrink-0 items-baseline gap-[24px] tabular">
+                  <span className="text-[26px] font-medium leading-none" style={{ color: STATEMENT.ink }}>
+                    {fmtCompact(m.tokens)}
+                  </span>
+                  <span className="w-[74px] text-right text-[26px] leading-none" style={{ color: STATEMENT.muted }}>
+                    {fmtShare(m.tokens, total)}
+                  </span>
+                </div>
+              </div>
+              <div className="mt-[12px] h-[24px] w-full">
+                <div
+                  className="h-full rounded-[2px]"
+                  style={{
+                    width: `${barPct}%`,
+                    minWidth: 10,
+                    backgroundColor: i === 0 ? STATEMENT.spot : STATEMENT.ink,
+                  }}
+                />
+              </div>
             </div>
           )
         })}
@@ -519,13 +384,558 @@ export function AwardsSlide({ awards, allTime }: { awards: Award[]; allTime: boo
   )
 }
 
-export function AccountsSlide({ s, names }: { s: ShareSummary; names: string[] }) {
-  const accounts = s.accounts.slice(0, MAX_ACCOUNTS)
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function buildCalendarWeeks(days: GitHubContributionDay[]) {
+  const weeks: (GitHubContributionDay | null)[][] = []
+  let current: (GitHubContributionDay | null)[] = Array(7).fill(null)
+
+  for (const day of days) {
+    const dow = new Date(`${day.date}T00:00:00Z`).getUTCDay() // 0 = Sun .. 6 = Sat
+    if (dow === 0 && current.some((c) => c !== null)) {
+      weeks.push(current)
+      current = Array(7).fill(null)
+    }
+    current[dow] = day
+  }
+  if (current.some((c) => c !== null)) weeks.push(current)
+  return weeks
+}
+
+function monthMarkersFor(weeks: (GitHubContributionDay | null)[][], minGapCols: number) {
+  const markers: { col: number; label: string }[] = []
+  weeks.forEach((week, col) => {
+    const firstOfMonth = week.find((d) => d && d.date.endsWith('-01'))
+    if (firstOfMonth) {
+      const mIdx = Number(firstOfMonth.date.slice(5, 7)) - 1
+      const prev = markers.at(-1)
+      if (!prev || col - prev.col >= minGapCols) {
+        markers.push({ col, label: MONTHS_SHORT[mIdx] })
+      }
+    }
+  })
+  return markers
+}
+
+/**
+ * 3. GitHub: year-to-date contribution calendar in the same Ledger visual system,
+ * paired pixel-for-pixel with weekly token volume directly underneath.
+ *
+ * - Wide (1200×675): single 52/53-week horizontal band (16px cells) + aligned weekly token bars.
+ * - Portrait (1080×1350) & Story (1080×1920): split cleanly at the mid-year Sunday boundary into
+ *   two 26-week half-year bands (Jan–Jun over Jul–Dec) so every square is a huge, crisp 29×29px
+ *   with zero cut-off cells and unmistakable GitHub geometry.
+ */
+export function GitHubSlide({
+  s,
+  gh,
+  ratio = 'wide',
+}: {
+  s: ShareSummary
+  gh: GitHubContributions
+  ratio?: SlideRatio
+}) {
+  const weeks = buildCalendarWeeks(gh.days)
+
+  const tokensByDate = new Map<string, number>()
+  for (const h of s.hours) {
+    const d = new Date(h.t)
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    tokensByDate.set(key, (tokensByDate.get(key) ?? 0) + h.tokens)
+  }
+
+  const weekTokens = weeks.map((week) =>
+    week.reduce((sum, cell) => sum + (cell ? (tokensByDate.get(cell.date) ?? 0) : 0), 0),
+  )
+  const maxWeekTokens = Math.max(1, ...weekTokens)
+  const alignedTokens = weekTokens.reduce((a, b) => a + b, 0)
+  const showTokens = alignedTokens > 0
+  const totalText = fmtNumber(gh.total)
+
+  if (ratio !== 'wide') {
+    const isStory = ratio === 'story'
+    // Split on the exact Sunday week boundary nearest July 1 (26 + 26 for 2026 YTD, 26 + 27 for 53-week years).
+    const julIdx = weeks.findIndex((w) => w.some((d) => d && d.date.slice(5, 7) === '07'))
+    const splitAt = julIdx > 0 ? julIdx : Math.ceil(weeks.length / 2)
+    const halves = [
+      { key: 'h1', weeks: weeks.slice(0, splitAt), tokens: weekTokens.slice(0, splitAt) },
+      { key: 'h2', weeks: weeks.slice(splitAt), tokens: weekTokens.slice(splitAt) },
+    ]
+    const maxCols = Math.max(halves[0].weeks.length, halves[1].weeks.length)
+    // Live width = 936px. For 26 cols: labelW 45 + labelGap 12 + (26*29 + 25*5 = 879) = 936px EXACTLY.
+    const gap = 5
+    const labelW = maxCols >= 27 ? 42 : 45
+    const labelGap = 12
+    const gridAvail = 936 - labelW - labelGap
+    const cell = Math.floor((gridAvail - (maxCols - 1) * gap) / maxCols)
+    const step = cell + gap
+    const heroSize = totalText.length >= 8 ? 116 : 144
+    const barHeight = isStory ? 96 : 84
+
+    return (
+      <div className="flex h-full flex-col justify-between">
+        <div>
+          <VerticalMasthead title="GitHub" period={`${gh.year} to date`} />
+          <div className="flex items-end justify-between gap-[32px]" style={{ marginTop: isStory ? 60 : 44 }}>
+            <div className="min-w-0">
+              <div
+                className="font-semibold leading-[0.86] tracking-[-0.05em] tabular"
+                style={{ fontSize: heroSize, color: STATEMENT.ink }}
+              >
+                {totalText}
+              </div>
+              <div className="mt-[18px] text-[28px] leading-none" style={{ color: STATEMENT.muted }}>
+                contributions
+              </div>
+            </div>
+
+            {showTokens && (
+              <div className="shrink-0 text-right">
+                <div
+                  className="text-[68px] font-semibold leading-[0.9] tracking-[-0.04em] tabular"
+                  style={{ color: STATEMENT.ink }}
+                >
+                  {fmtCompact(alignedTokens)}
+                </div>
+                <div className="mt-[14px] text-[24px] leading-none" style={{ color: STATEMENT.muted }}>
+                  tokens
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-col" style={{ gap: isStory ? 56 : 42 }}>
+          {halves.map((half, idx) => {
+            const halfW = half.weeks.length * cell + (half.weeks.length - 1) * gap
+            const markers = monthMarkersFor(half.weeks, 2)
+            const halfHasTokens = half.tokens.some((n) => n > 0)
+            const isSecond = idx === 1
+            return (
+              <div key={half.key} className="flex flex-col">
+                {/* Month labels */}
+                <div className="relative mb-[12px] h-[24px]" style={{ marginLeft: labelW + labelGap, width: halfW }}>
+                  {markers.map((m) => (
+                    <span
+                      key={`${m.col}-${m.label}`}
+                      className="absolute top-0 text-[21px] leading-none"
+                      style={{ left: m.col * step, color: STATEMENT.muted }}
+                    >
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+
+                {/* 7-row × 26-week emerald grid */}
+                <div className="flex items-start" style={{ gap: labelGap }}>
+                  <div className="flex shrink-0 flex-col" style={{ width: labelW, gap }}>
+                    {['', 'Mon', '', 'Wed', '', 'Fri', ''].map((label, r) => (
+                      <div
+                        key={r}
+                        className="flex items-center text-[18px] leading-none"
+                        style={{ height: cell, color: STATEMENT.muted }}
+                      >
+                        {label}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex" style={{ gap }}>
+                    {half.weeks.map((week, k) => (
+                      <div key={k} className="flex flex-col" style={{ width: cell, gap }}>
+                        {week.map((day, r) =>
+                          day ? (
+                            <div
+                              key={r}
+                              style={{
+                                width: cell,
+                                height: cell,
+                                borderRadius: 5,
+                                backgroundColor: STATEMENT.github[day.level],
+                              }}
+                            />
+                          ) : (
+                            <div key={r} style={{ width: cell, height: cell }} />
+                          ),
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Synchronized weekly token bars under each half with tokens (or clean baseline ticks when quiet) */}
+                {showTokens && (halfHasTokens || isSecond) && (
+                  <div className="mt-[28px]" style={{ marginLeft: labelW + labelGap, width: halfW }}>
+                    <div
+                      className="mb-[24px] flex items-baseline justify-between text-[20px] leading-none"
+                      style={{ color: STATEMENT.muted }}
+                    >
+                      <span>Tokens per week</span>
+                      {isSecond && <span className="tabular">Peak {fmtCompact(maxWeekTokens)} in one week</span>}
+                    </div>
+                    <div className="flex items-end" style={{ height: barHeight, gap }}>
+                      {half.tokens.map((n, k) => (
+                        <div
+                          key={k}
+                          style={{
+                            width: cell,
+                            height: n > 0 ? Math.max(6, Math.round((n / maxWeekTokens) * barHeight)) : 3,
+                            borderRadius: n > 0 ? '3px 3px 0 0' : 0,
+                            backgroundColor: n > 0 ? STATEMENT.ink : STATEMENT.tick,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  // Wide (1200×675) layout:
+  // 52 weeks -> 16px cell + 4px gap = 1036px; left label col = 44px + 8px gap = 52px; total = 1088px.
+  // 53 weeks -> 16px cell + 4px gap = 1056px; left label col = 28px + 4px gap = 32px; total = 1088px.
+  const gap = 4
+  const labelW = weeks.length >= 53 ? 28 : 44
+  const labelGap = weeks.length >= 53 ? 4 : 8
+  const gridAvail = 1088 - labelW - labelGap
+  const cell = Math.floor((gridAvail - (weeks.length - 1) * gap) / weeks.length)
+  const step = cell + gap
+  const gridW = weeks.length * cell + (weeks.length - 1) * gap
+  const monthMarkers = monthMarkersFor(weeks, 3)
+  const heroSize = totalText.length >= 8 ? 102 : 122
+  const barHeight = 74
+
   return (
-    <div className="flex h-full flex-col gap-8">
-      <Kicker>Served by {s.accounts.length === 1 ? '1 account' : `${s.accounts.length} accounts`}</Kicker>
-      <Bars rows={accounts.map((a, i) => ({ label: names[i], value: a.tokens, hint: fmtCompact(a.tokens) }))} />
-      {s.accounts.length > MAX_ACCOUNTS && <div className="text-2xl text-muted-foreground">and {s.accounts.length - MAX_ACCOUNTS} more</div>}
+    <div className="flex h-full flex-col justify-between">
+      <div className="grid grid-cols-[248px_1fr] items-start gap-x-[48px]">
+        <GutterHeader title="GitHub" period={`${gh.year} to date`} />
+
+        <div className="flex min-w-0 items-end justify-between gap-[32px]">
+          <div className="min-w-0">
+            <div
+              className="font-semibold leading-[0.86] tracking-[-0.05em] tabular"
+              style={{ fontSize: heroSize, color: STATEMENT.ink }}
+            >
+              {totalText}
+            </div>
+            <div className="mt-[14px] text-[24px] leading-none" style={{ color: STATEMENT.muted }}>
+              contributions
+            </div>
+          </div>
+
+          {showTokens && (
+            <div className="shrink-0 text-right">
+              <div
+                className="text-[58px] font-semibold leading-[0.9] tracking-[-0.04em] tabular"
+                style={{ color: STATEMENT.ink }}
+              >
+                {fmtCompact(alignedTokens)}
+              </div>
+              <div className="mt-[12px] text-[22px] leading-none" style={{ color: STATEMENT.muted }}>
+                tokens
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col">
+        <div className="relative mb-[8px] h-[20px]" style={{ marginLeft: labelW + labelGap, width: gridW }}>
+          {monthMarkers.map((m) => (
+            <span
+              key={`${m.col}-${m.label}`}
+              className="absolute top-0 text-[18px] leading-none"
+              style={{ left: m.col * step, color: STATEMENT.muted }}
+            >
+              {m.label}
+            </span>
+          ))}
+        </div>
+
+        <div className="flex items-start" style={{ gap: labelGap }}>
+          <div className="flex shrink-0 flex-col" style={{ width: labelW, gap }}>
+            {['', 'Mon', '', 'Wed', '', 'Fri', ''].map((label, r) => (
+              <div
+                key={r}
+                className="flex items-center text-[16px] leading-none"
+                style={{ height: cell, color: STATEMENT.muted }}
+              >
+                {label}
+              </div>
+            ))}
+          </div>
+
+          <div className="flex" style={{ gap }}>
+            {weeks.map((week, k) => (
+              <div key={k} className="flex flex-col" style={{ width: cell, gap }}>
+                {week.map((day, r) =>
+                  day ? (
+                    <div
+                      key={r}
+                      style={{
+                        width: cell,
+                        height: cell,
+                        borderRadius: 3,
+                        backgroundColor: STATEMENT.github[day.level],
+                      }}
+                    />
+                  ) : (
+                    <div key={r} style={{ width: cell, height: cell }} />
+                  ),
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {showTokens && (
+          <div className="mt-[24px]" style={{ marginLeft: labelW + labelGap, width: gridW }}>
+            <div
+              className="mb-[18px] flex items-baseline justify-between text-[18px] leading-none"
+              style={{ color: STATEMENT.muted }}
+            >
+              <span>Tokens per week</span>
+              <span className="tabular">Peak {fmtCompact(maxWeekTokens)} in one week</span>
+            </div>
+            <div className="flex items-end" style={{ height: barHeight, gap }}>
+              {weekTokens.map((n, k) => (
+                <div
+                  key={k}
+                  style={{
+                    width: cell,
+                    height: n > 0 ? Math.max(4, Math.round((n / maxWeekTokens) * barHeight)) : 2,
+                    borderRadius: n > 0 ? '2px 2px 0 0' : 0,
+                    backgroundColor: n > 0 ? STATEMENT.ink : STATEMENT.tick,
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 4. Value: API list value compared at true proportional scale against what the plan cost.
+ * Single spot colour: the full API list value monolith bar.
+ */
+export function ValueSlide({
+  s,
+  w,
+  period,
+  ratio = 'wide',
+}: {
+  s: ShareSummary
+  w: Wrapped
+  period: string
+  ratio?: SlideRatio
+}) {
+  const planCost = s.planPrice ? s.planPrice * w.months : null
+  const valueText = fmtUsd(s.value)
+  const planCostText = planCost != null ? fmtDollars(planCost) : null
+  const multiple = planCost && planCost > 0 && s.value > 0 ? s.value / planCost : null
+  const maxVal = Math.max(s.value, planCost ?? 0, 1)
+  const apiBarPct = (s.value / maxVal) * 100
+  const planBarPct = planCost ? (planCost / maxVal) * 100 : 0
+  const priceDate = fmtPriceDate(PRICES_AS_OF)
+
+  const planCaption =
+    s.planPrice != null
+      ? w.months > 1
+        ? `Plan cost (${w.months} months at ${fmtDollars(s.planPrice)}/mo)`
+        : `Plan cost (${fmtDollars(s.planPrice)}/mo)`
+      : null
+
+  if (ratio !== 'wide') {
+    const isStory = ratio === 'story'
+    const heroSize = valueText.length >= 9 ? 164 : isStory ? 212 : 204
+    return (
+      <div className="flex h-full flex-col justify-between">
+        <div>
+          <VerticalMasthead title="Value" period={period} />
+          <div style={{ marginTop: isStory ? 84 : 72 }}>
+            <div
+              className="font-semibold leading-[0.86] tracking-[-0.055em] tabular"
+              style={{ fontSize: heroSize, color: STATEMENT.ink }}
+            >
+              {valueText}
+            </div>
+            <div className="mt-[26px] text-[32px] leading-none" style={{ color: STATEMENT.muted }}>
+              at public API list prices
+            </div>
+          </div>
+        </div>
+
+        {planCost != null && planCostText ? (
+          <div className="flex flex-col pb-[16px]" style={{ gap: isStory ? 48 : 40 }}>
+            {multiple != null && multiple >= 1 && (
+              <div>
+                <div
+                  className="text-[128px] font-semibold leading-[0.88] tracking-[-0.05em] tabular"
+                  style={{ color: STATEMENT.ink }}
+                >
+                  {fmtMultiple(multiple)}
+                </div>
+                <div className="mt-[16px] text-[28px] leading-none" style={{ color: STATEMENT.muted }}>
+                  the plan cost
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-[32px]">
+              <div>
+                <div className="flex items-baseline justify-between gap-[16px]">
+                  <span className="text-[26px] font-medium leading-none" style={{ color: STATEMENT.ink }}>
+                    API list value
+                  </span>
+                  <span className="text-[30px] font-semibold leading-none tabular" style={{ color: STATEMENT.ink }}>
+                    {valueText}
+                  </span>
+                </div>
+                <div className="mt-[14px] h-[64px] w-full">
+                  <div
+                    className="h-full rounded-[4px]"
+                    style={{ width: `${apiBarPct}%`, minWidth: 10, backgroundColor: STATEMENT.spot }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-baseline justify-between gap-[16px]">
+                  <span className="truncate text-[26px] leading-none" style={{ color: STATEMENT.muted }}>
+                    {planCaption}
+                  </span>
+                  <span className="shrink-0 text-[30px] font-semibold leading-none tabular" style={{ color: STATEMENT.ink }}>
+                    {planCostText}
+                  </span>
+                </div>
+                <div className="mt-[14px] h-[64px] w-full">
+                  <div
+                    className="h-full rounded-[4px]"
+                    style={{ width: `${planBarPct}%`, minWidth: 10, backgroundColor: STATEMENT.ink }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  const heroSize = valueText.length >= 9 ? 148 : 182
+
+  return (
+    <div className="grid h-full grid-cols-[248px_1fr] gap-x-[48px]">
+      <div className="flex min-w-0 flex-col justify-between pb-[6px]">
+        <GutterHeader title="Value" period={period} />
+
+        <div>
+          {multiple != null && multiple >= 1 && (
+            <div className="mb-[28px]">
+              <div
+                className="text-[98px] font-semibold leading-[0.86] tracking-[-0.055em] tabular"
+                style={{ color: STATEMENT.ink }}
+              >
+                {fmtMultiple(multiple)}
+              </div>
+              <div className="mt-[14px] text-[22px] leading-[1.2]" style={{ color: STATEMENT.muted }}>
+                the plan cost
+              </div>
+            </div>
+          )}
+
+          <div className="text-[18px] leading-[1.35]" style={{ color: STATEMENT.muted }}>
+            API prices as of {priceDate}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex min-w-0 flex-col justify-between pb-[6px]">
+        <div className="pt-[2px]">
+          <div
+            className="font-semibold leading-[0.85] tracking-[-0.055em] tabular"
+            style={{ fontSize: heroSize, color: STATEMENT.ink }}
+          >
+            {valueText}
+          </div>
+          <div className="mt-[22px] text-[26px] leading-none tracking-[-0.015em]" style={{ color: STATEMENT.muted }}>
+            at public API list prices
+          </div>
+        </div>
+
+        {planCost != null && planCostText ? (
+          <div className="space-y-[26px]">
+            <div>
+              <div className="flex items-baseline justify-between gap-[16px]">
+                <span className="text-[22px] font-medium leading-none" style={{ color: STATEMENT.ink }}>
+                  API list value
+                </span>
+                <span className="text-[27px] font-semibold leading-none tabular" style={{ color: STATEMENT.ink }}>
+                  {valueText}
+                </span>
+              </div>
+              <div className="mt-[12px] h-[54px] w-full">
+                <div
+                  className="h-full rounded-[3px]"
+                  style={{
+                    width: `${apiBarPct}%`,
+                    minWidth: 8,
+                    backgroundColor: STATEMENT.spot,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-baseline justify-between gap-[16px]">
+                <span className="truncate text-[22px] leading-none" style={{ color: STATEMENT.muted }}>
+                  {planCaption}
+                </span>
+                <span className="shrink-0 text-[27px] font-semibold leading-none tabular" style={{ color: STATEMENT.ink }}>
+                  {planCostText}
+                </span>
+              </div>
+              <div className="mt-[12px] h-[54px] w-full">
+                <div
+                  className="h-full rounded-[3px]"
+                  style={{
+                    width: `${planBarPct}%`,
+                    minWidth: 8,
+                    backgroundColor: STATEMENT.ink,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-x-[36px]">
+            <div>
+              <div className="text-[56px] font-semibold leading-[0.95] tracking-[-0.04em] tabular" style={{ color: STATEMENT.spot }}>
+                {fmtCompact(s.input)}
+              </div>
+              <div className="mt-[12px] text-[21px] leading-none" style={{ color: STATEMENT.muted }}>
+                input tokens
+              </div>
+            </div>
+            <div>
+              <div className="text-[56px] font-semibold leading-[0.95] tracking-[-0.04em] tabular" style={{ color: STATEMENT.ink }}>
+                {fmtCompact(s.output)}
+              </div>
+              <div className="mt-[12px] text-[21px] leading-none" style={{ color: STATEMENT.muted }}>
+                output tokens
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

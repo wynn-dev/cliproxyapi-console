@@ -41,6 +41,7 @@ export const CPA_REPO = 'router-for-me/CLIProxyAPI'
 export const REPO = 'wynn-dev/cliproxyapi-console'
 /** Where updates come from; CPA_CONSOLE_DOWNLOAD_URL replaces it, for a mirror. */
 export const EDGE_URL = process.env.CPA_CONSOLE_DOWNLOAD_URL?.replace(/\/+$/, '') || `https://github.com/${REPO}/releases/download/edge`
-export const INSTALL_URL = `https://raw.githubusercontent.com/${REPO}/main/install.sh`
+/** Serves this repo's install.sh to curl and wget, and sends browsers to the repo. */
+export const INSTALL_URL = 'https://cliproxyui.weish.me'
 /** The npm package the console shipped as before the binary; installs from then still run from it. */
 export const PACKAGE = 'cliproxyui'

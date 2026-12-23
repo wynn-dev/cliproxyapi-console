@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs the cliproxyui binary from the rolling edge release:
 #
-#   curl -fsSL https://raw.githubusercontent.com/wynn-dev/cliproxyapi-console/main/install.sh | sh
+#   curl -fsSL https://cliproxyui.weish.me | sh
 #
 # It downloads the build for this system, checks it against the release's SHA256SUMS and puts it in
 # ~/.local/bin, or $CPA_CONSOLE_INSTALL_DIR. No sudo needed. Running it again updates the binary there;

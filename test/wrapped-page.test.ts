@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import { after, before, test } from 'node:test'
+import { after, before, mock, test } from 'node:test'
 import type { ViteDevServer } from 'vite'
 import type { LookData, Size, WrappedLook } from '../src/components/wrapped/looks/types.ts'
-import type { ShareSummary } from '../src/lib/types.ts'
+import type { GitHubContributions, ShareSummary } from '../src/lib/types.ts'
 import { deriveWrapped, editedUsername, monthPair, monthRange } from '../src/lib/wrapped.ts'
 
 /** The Wrapped page and its looks, rendered to HTML with the page's own components. Buttons and the PNG export are stubs that say how they were used. */
@@ -21,7 +21,7 @@ const STUBS: Record<string, string> = {
 let vite: ViteDevServer
 let looks: WrappedLook[]
 let html: (node: unknown) => string
-let page: (summary: (from: number, to: number) => ShareSummary, months: string[]) => string
+let page: (summary: (from: number, to: number) => ShareSummary, months: string[], open?: { period: string; look: string; github: GitHubContributions }) => string
 
 before(async () => {
   const { createServer } = await import('vite')
@@ -33,7 +33,13 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
     ssr: { noExternal: ['html-to-image'] },
     resolve: { alias: [{ find: /^@\/(?!components\/ui\/button$)/, replacement: `${path.resolve('src')}/` }] },
-    plugins: [{ name: 'stubs', enforce: 'pre', resolveId: (id) => (id in STUBS ? `\0${id}` : undefined), load: (id) => STUBS[id.slice(1)] }],
+    plugins: [{
+      name: 'stubs', enforce: 'pre',
+      resolveId: (id) => (id in STUBS ? `\0${id}` : undefined),
+      load: (id) => STUBS[id.slice(1)],
+      // Nobody can pick a period in HTML, so the page starts on the one the test asks for.
+      transform: (code, id) => (id.endsWith('/_app/wrapped.tsx') ? code.replace('useState<string>()', 'useState<string>(globalThis.period)') : undefined),
+    }],
   })
   const { renderToStaticMarkup } = await import('react-dom/server')
   const { createElement } = await import('react')
@@ -42,14 +48,15 @@ before(async () => {
   looks = (await vite.ssrLoadModule('/src/components/wrapped/looks/index.ts')).LOOKS
   const { Route } = await vite.ssrLoadModule('/src/routes/_app/wrapped.tsx')
   Object.assign(globalThis, { localStorage: { getItem: () => null, setItem() {} }, getComputedStyle: () => ({ backgroundColor: '#fff' }), exported: [], buttons: {} })
-  page = (summary, months) => {
+  page = (summary, months, open) => {
+    Object.assign(globalThis, { period: open?.period, localStorage: { getItem: (key: string) => (key === 'cpa-console.wrapped-look' ? (open?.look ?? null) : null), setItem() {} } })
     const client = new QueryClient()
     // Every summary the page asks for is there at once.
     const get = client.getQueryCache().build.bind(client.getQueryCache())
     client.getQueryCache().build = ((c: never, options: { queryKey: unknown[] }, state: never) => {
       const query = get(c, options as never, state)
       const [, , kind, from, to] = options.queryKey
-      const data = kind === 'months' ? { months } : kind === 'github-username' ? { githubUsername: null } : kind === 'summary' && typeof from === 'number' ? summary(from, to as number) : undefined
+      const data = kind === 'months' ? { months } : kind === 'github-username' ? { githubUsername: open ? 'example' : null } : kind === 'github' ? open?.github : kind === 'summary' && typeof from === 'number' ? summary(from, to as number) : undefined
       if (data && query.state.data === undefined) query.setData(data as never)
       return query
     }) as never
@@ -129,6 +136,28 @@ test('compares a finished month, the same days of a month so far, and the latest
   const end = monthPair(MONTHS, '2026-12', new Date(2026, 11, 31, 9).getTime(), '2026-12')!
   assert.deepEqual([end.before.name, end.before.to], ['Nov 1–30', new Date(2026, 11, 1).getTime()])
   assert.equal(monthPair(MONTHS, '2026-12', new Date(2026, 11, 1, 9).getTime(), '2026-12')!.before.name, 'Nov 1')
+})
+
+test('all time goes back to the latest two months in a row that both used tokens', () => {
+  mock.timers.enable({ apis: ['Date'], now: NOW })
+  try {
+    const tokens: Record<string, number> = { '2026-12': 1_000_000, '2026-11': 0, '2026-10': 100_000, '2026-09': 500 }
+    const summary = (from: number, to: number) => {
+      const hours = Object.keys(tokens).map((m) => ({ t: monthRange(m).from + 9 * 3_600_000, tokens: tokens[m] })).filter((h) => h.tokens && h.t >= from && h.t < to)
+      return usage(from, to, hours.reduce((a, h) => a + h.tokens, 0), { hours, sessions: { count: 4, requests: 4, compactions: 0, longest: { requests: 1, tokens: 1, ms: 1 } } })
+    }
+    const github: GitHubContributions = { username: 'example', total: 3, days: [{ date: '2026-12-01', count: 3, level: 1 }] }
+    for (const { id: look } of looks) {
+      const out = page(summary, Object.keys(tokens), { period: 'all', look, github })
+      assert.deepEqual([...out.matchAll(/<section aria-label="([^"]+)"/g)].map((x) => x[1]).sort(), ['Conversations', 'Cover', 'GitHub', 'Models', 'Month before', 'Rhythm', 'Value'], look)
+      const versus = out.match(/<section aria-label="Month before".*?<\/section>/)![0]
+      assert.match(versus, /September/, look)
+      assert.match(versus, /October/, look)
+      assert.doesNotMatch(versus, /November|December/, look)
+    }
+  } finally {
+    mock.timers.reset()
+  }
 })
 
 test('every look compares a month so far and all time with the month before', () => {

@@ -176,7 +176,9 @@ function Recap({ month, months, current }: { month: string; months: string[]; cu
   const [{ tz, now }] = useState(() => ({ tz: new Date().getTimezoneOffset(), now: Date.now() }))
   const { from, to, days } = allTime ? { ...monthRange(months.at(-1)!), to: now } : monthRange(month)
   const summary = useSummary({ from, to }, tz)
-  const pair = monthPair(months, current, now, allTime ? undefined : month)
+  // For all time, only months that used tokens: one whose requests all failed has nothing to compare.
+  const used = (m: string) => summary.data?.hours.some((h) => h.tokens > 0 && h.t >= monthRange(m).from && h.t < monthRange(m).to)
+  const pair = allTime ? monthPair(months.filter(used), current, now) : monthPair(months, current, now, month)
   const before = useSummary(pair?.before, tz).data
   const later = useSummary(pair?.now, tz).data
   const soFar = allTime || inProgress

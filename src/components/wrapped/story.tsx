@@ -74,7 +74,7 @@ export function StoryPlayer({ slides, size, name, onClose }: { slides: ReturnTyp
         e.preventDefault()
       }}
     >
-      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/90 p-3">
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black p-3">
         <div className="flex w-full gap-1.5" style={{ maxWidth: w * scale }}>
           {slides.map((s, i) => (
             <button key={s.id} type="button" aria-label={`Slide ${i + 1}`} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25" onClick={() => setIndex(i)}>

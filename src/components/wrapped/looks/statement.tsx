@@ -1,5 +1,4 @@
 import { fmtCompact, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
-import { PRICES_AS_OF } from '@/lib/prices'
 import { modelTotals } from './models'
 import {
   buildFullYearWeeks,
@@ -10,7 +9,6 @@ import {
   fmtHourLabel,
   fmtLongDuration,
   fmtMultiple,
-  fmtPriceDate,
   fmtShare,
   formatGitHubPeriod,
   formatStatementPeriod,
@@ -767,7 +765,6 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
   const planCost = s.planPrice ? s.planPrice * w.months : null
   const planCostText = planCost != null ? fmtDollars(planCost) : null
   const multiple = planCost && planCost > 0 && s.value > 0 ? s.value / planCost : null
-  const priceDate = fmtPriceDate(PRICES_AS_OF)
   const unpricedNote = s.unpricedTokens > 0 ? `Excludes ${fmtCompact(s.unpricedTokens)} unpriced tokens` : null
 
   const pricedTokens = Math.max(1, s.tokens - s.unpricedTokens)
@@ -801,7 +798,7 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
               {valueText}
             </div>
             <div className="mt-[32px] text-[34px] leading-snug" style={{ color: INK.muted }}>
-              at public API prices, {priceDate}
+              at public API prices
             </div>
           </div>
         </div>
@@ -958,7 +955,7 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
             {valueText}
           </div>
           <div className="mt-[32px] text-[28px] leading-none" style={{ color: INK.muted }}>
-            at public API prices, {priceDate}
+            at public API prices
           </div>
         </div>
 
@@ -1254,7 +1251,7 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
   const currentShort = period.name.split(' ')[0]
   const priorShort = prevName ?? 'Previous'
   const deltaText = fmtDeltaPct(s.tokens, prev.tokens)
-  const deltaDirection = s.tokens > prev.tokens ? `more tokens than ${priorShort}` : s.tokens < prev.tokens ? `fewer tokens than ${priorShort}` : `same tokens as ${priorShort}`
+  const deltaLabel = deltaText === '0%' ? 'change in tokens' : 'tokens'
 
   const rows: { label: string; before: string; now: string; delta: string }[] = [
     { label: 'Tokens', before: fmtCompact(prev.tokens), now: fmtCompact(s.tokens), delta: fmtDeltaPct(s.tokens, prev.tokens) },
@@ -1293,7 +1290,7 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
               {deltaText}
             </div>
             <div className="mt-[22px] text-[34px] leading-none" style={{ color: INK.muted }}>
-              {deltaDirection}
+              {deltaLabel}
             </div>
           </div>
         </div>
@@ -1389,7 +1386,7 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
             {deltaText}
           </div>
           <div className="mt-[16px] text-[28px] leading-none" style={{ color: INK.muted }}>
-            {deltaDirection}
+            {deltaLabel}
           </div>
         </div>
 

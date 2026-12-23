@@ -153,13 +153,6 @@ export function fmtDollars(n: number): string {
   }).format(n)
 }
 
-export function fmtPriceDate(iso: string): string {
-  const d = new Date(`${iso}T00:00:00Z`)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleDateString('en', { month: 'long', year: 'numeric', timeZone: 'UTC' })
-}
-
-/** Spell out a duration in plain English, e.g. "7 days 22 hours", "3 hours 15 minutes", "42 seconds". */
 export function fmtLongDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.round(ms / 1000))
   const days = Math.floor(totalSeconds / 86_400)

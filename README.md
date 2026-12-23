@@ -1,14 +1,8 @@
 # CPA Console
 
-Put your Claude, Codex and Gemini subscriptions behind one API, and see what every account has left.
-
-CPA Console downloads [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), keeps it running, and gives you a web
-page to manage it.
-
-```sh
-curl -fsSL https://cliproxyui.weish.me | sh
-cliproxyui
-```
+CPA Console puts your Claude, Codex and Gemini subscriptions behind one API and shows what every account has left. It
+downloads [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), keeps it running, and gives you a web page to
+manage it.
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/screenshots/overview-phone-dark.webp">
@@ -16,6 +10,13 @@ cliproxyui
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.webp">
   <img src="docs/screenshots/overview-light.webp" alt="The Overview: CLIProxyAPI running, accounts available, and the limits left on each account">
 </picture>
+
+## Install
+
+```sh
+curl -fsSL https://cliproxyui.weish.me | sh
+cliproxyui
+```
 
 The first line installs a single binary for Linux or macOS (x64 and arm64) into `~/.local/bin`, without sudo, after
 checking it against the release's `SHA256SUMS`. The second starts the console and prints a setup link. Open it, choose the

@@ -6,9 +6,12 @@
 cliproxyui service install
 ```
 
-This installs a background service that starts at boot: systemd on Linux (a user service, or a system service when run as
-root) and launchd on macOS. It copies the binary into the data directory (`app/cliproxyui`) and runs that copy, so the
-service [updates itself from the UI](updating.md) and doesn't change when the one in `~/.local/bin` does.
+This installs a background service. On Linux it is a systemd user service, or a system service when run as root, and starts
+at boot. If a user service isn't allowed to start before you log in, the install prints the `loginctl` command that allows
+it. On macOS it is a launchd agent and starts when you log in.
+
+The install copies the binary into the data directory (`app/cliproxyui`) and runs that copy, so the service
+[updates itself from the UI](updating.md) and doesn't change when the one in `~/.local/bin` does.
 
 `cliproxyui service status` shows its state. `cliproxyui service uninstall` removes it and keeps your data.
 

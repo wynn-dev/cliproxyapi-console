@@ -105,8 +105,8 @@ Agents can also check their own limits, tokens and costs, through a [read-only M
 cliproxyui service install
 ```
 
-This starts the console at boot, with systemd on Linux and launchd on macOS. It restarts CLIProxyAPI when that crashes or
-stops answering, and both update from the console in one click.
+On Linux this starts the console at boot, with systemd. On macOS it starts when you log in, with launchd. It restarts
+CLIProxyAPI when that crashes or stops answering, and both update from the console in one click.
 
 - [Running](docs/running.md): the service, health checks for uptime monitors, every option, settings and logs
 - [Updating](docs/updating.md): updates, rolling back, and moving from the old npm package

@@ -51,7 +51,8 @@ serving every other model.
 
 With the fill-first strategy, the console orders accounts of the same priority so that the one whose weekly limit resets
 soonest is used first, and its allowance doesn't expire unused. An account within 3% of its reserve stops taking new
-conversations, while the ones already on it stay and keep their prompt cache.
+conversations. The ones already on it stay, and keep their prompt cache, only while **Settings → Routing → Session
+affinity** is on.
 
 It works by setting account priorities. Priorities you set yourself still come first, and turning smart order off in
 **Settings → Routing** puts them back. It is on by default and does nothing under the other routing strategies.

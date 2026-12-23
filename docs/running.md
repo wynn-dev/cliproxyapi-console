@@ -51,18 +51,18 @@ cliproxyui service install|uninstall|status|rollback [same options]
 `-p` and `-d` are short for `--port` and `--data`. `--no-open` starts without opening a browser on the first run.
 `--version` prints the version and `--help` this list.
 
-| Flag | Variable | Default | |
-| --- | --- | --- | --- |
-| `--port` | `PORT` | `8320` | Console port |
-| `--host` | `HOST` | `0.0.0.0` | Address to listen on. Use `127.0.0.1` behind a reverse proxy or SSH tunnel |
-| `--data` | `CPA_CONSOLE_DATA` | `~/.cpa-console` | Where everything lives: the CLIProxyAPI binary, `config.yaml`, sign-ins, logs, usage database |
-| | `TRUST_PROXY` | | `1` behind a reverse proxy, so failed logins are limited per client (from `X-Forwarded-For`) |
-| | `USAGE_RETENTION_DAYS` | | Days of request and limit history to keep. Unset or `0` keeps it forever |
-| | `GITHUB_TOKEN` | | Avoids GitHub API rate limits when checking for CLIProxyAPI releases |
-| | `CPA_CONSOLE_AGY` | | Path to the Antigravity CLI, for [Gemini quota](gemini.md#quota) |
-| | `CPA_CONSOLE_DISABLE_UPDATE` | | `1` turns off [updating](updating.md) the console from its UI |
-| | `CPA_CONSOLE_DOWNLOAD_URL` | | A mirror of the edge release's files, for updates and `install.sh` |
-| | `CPA_CONSOLE_MODELS_URL` | | Where to get CLIProxyAPI's model list instead of its official address, for a mirror. Several, separated by commas, are tried in order |
+| Flag | Variable | |
+| --- | --- | --- |
+| `--port` | `PORT` | Console port. Default `8320` |
+| `--host` | `HOST` | Address to listen on. Default `0.0.0.0`; use `127.0.0.1` behind a reverse proxy or SSH tunnel |
+| `--data` | `CPA_CONSOLE_DATA` | Where everything lives: the CLIProxyAPI binary, `config.yaml`, sign-ins, logs, usage database. Default `~/.cpa-console` |
+| | `TRUST_PROXY` | `1` behind a reverse proxy, so failed logins are limited per client (from `X-Forwarded-For`) |
+| | `USAGE_RETENTION_DAYS` | Days of request and limit history to keep. Unset or `0` keeps it forever |
+| | `GITHUB_TOKEN` | Avoids GitHub API rate limits when checking for CLIProxyAPI releases |
+| | `CPA_CONSOLE_AGY` | Path to the Antigravity CLI, for [Gemini quota](gemini.md#quota) |
+| | `CPA_CONSOLE_DISABLE_UPDATE` | `1` turns off [updating](updating.md) the console from its UI |
+| | `CPA_CONSOLE_DOWNLOAD_URL` | A mirror of the edge release's files, for updates and `install.sh` |
+| | `CPA_CONSOLE_MODELS_URL` | Where to get CLIProxyAPI's model list instead of its official address, for a mirror. Several, separated by commas, are tried in order |
 
 `install.sh` also reads `CPA_CONSOLE_INSTALL_DIR`, the directory to put the binary in instead of `~/.local/bin`.
 

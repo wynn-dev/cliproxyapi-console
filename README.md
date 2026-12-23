@@ -16,8 +16,9 @@ CPA, runs it as a supervised process and gives you a polished UI to manage it. Y
   the Overview picks which limits it shows (for all browsers); account panels still show every limit.
 - **Smart account order**: with fill first, among accounts of the same priority, the one whose weekly limit resets soonest is used first, and
   accounts close to their reserve stop taking new conversations while ongoing ones keep their prompt cache.
-- **Wrapped**: each month, or all time, as slides to post (tokens, value at API prices, top models, your daily rhythm,
-  streaks, conversations, awards and more), or played full screen as a story.
+- **Wrapped**: each month, or all time, as images to post (tokens, models, value at API prices, weekly rhythm, the month
+  before, conversations and your GitHub contributions), in a choice of looks and sized for X, feeds or stories. They also
+  play full screen as a story.
 - **Insights**: when each pool will reach its reserve at the current pace, which conversations lost their prompt cache
   and why, and a plain summary of the last 7 days.
 - **Credentials**: Claude, Codex and Gemini (Antigravity) sign-in, file uploads, enable/disable, cooldowns, per-credential traffic and bulk actions.

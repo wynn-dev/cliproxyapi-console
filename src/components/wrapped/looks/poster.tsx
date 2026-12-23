@@ -322,14 +322,18 @@ function GitHub({ github, size }: { github: NonNullable<LookData['github']>; siz
     </Frame>
   )
 }
+
+/** What the tokens would have cost at API prices, and what that makes a day or against the plan. */
 function Value({ s, w, soFar, period, size }: { s: ShareSummary; w: Wrapped; soFar: boolean; period: string; size: Size }) {
   const width = FRAME[size].w - 2 * FRAME[size].x
   const days = soFar ? Math.min(w.perDay.length, dayIndex(w.from, Date.now()) + 1) : w.perDay.length
   const plan = s.planPrice && s.planPrice * w.months
   const times = plan ? s.value / plan : 0
+  // Tokens of a model with no known price are in neither the value nor its rate.
+  const priced = Math.max(1, s.tokens - s.unpricedTokens)
   const facts = [
     [usd(s.value / days), 'a day'],
-    plan && times >= 1.05 ? [short(times), `times the ${usd(plan).replace('.00', '')} plan cost`] : [usd((s.value / s.tokens) * 1e6), 'per million tokens'],
+    plan && times >= 1.05 ? [short(times), `times the ${usd(plan).replace('.00', '')} plan cost`] : [usd((s.value / priced) * 1e6), 'per million tokens'],
   ]
   const [day, second] = facts.map((x) => x.join(' '))
   const exact = s.value < 1e6

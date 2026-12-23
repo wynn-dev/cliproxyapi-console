@@ -31,13 +31,22 @@ const TONES = {
   dark: { background: '#000', color: '#fff' },
 }
 
+/**
+ * Flat bands from the top down, as one background. Separate boxes would show the colour under them as a hairline
+ * wherever the page scales the image to a fraction of a pixel.
+ */
+function stripes(bands: { background: string; height: number }[]) {
+  let y = 0
+  return `linear-gradient(${bands.map((b) => `${b.background} ${y}px ${(y += b.height)}px`).join(', ')})`
+}
+
 /** The whole image, edge to edge. */
-function Frame({ size, tone, children }: { size: Size; tone: keyof typeof TONES; children: React.ReactNode }) {
+function Frame({ size, tone, bands, children }: { size: Size; tone: keyof typeof TONES; bands?: { background: string; height: number }[]; children: React.ReactNode }) {
   const f = FRAME[size]
   return (
     <div
       className="relative flex flex-col overflow-hidden"
-      style={{ ...TONES[tone], width: f.w, height: f.h, fontFamily: FONT, fontSize: f.text, fontWeight: 600, lineHeight: 1, letterSpacing: '-0.01em' }}
+      style={{ ...TONES[tone], ...(bands && { background: stripes(bands) }), width: f.w, height: f.h, fontFamily: FONT, fontSize: f.text, fontWeight: 600, lineHeight: 1, letterSpacing: '-0.01em' }}
     >
       {children}
     </div>
@@ -187,24 +196,28 @@ function Models({ s, period, size }: { s: ShareSummary; period: string; size: Si
   // A band too thin for its name gets the room it takes, from the largest.
   const heights = rows.map((r) => Math.max(f.text + 18, Math.round(r.share * height)))
   heights[0] += height - heights.reduce((a, h) => a + h, 0)
+  const extra = f.h - (story ? title : 0) - heights.reduce((a, h) => a + h, 0)
   const tones = [TONES.color, TONES.dark, TONES.white]
+  const fills = heights.map((h, i) => ({ background: tones[i % 3].background, height: h + (i === 0 ? extra : 0) }))
 
   const bands = rows.map((r, i) => {
     const h = heights[i]
     const pad = Math.min(36, (h - cap) / 2)
-    const figure = h - 2 * pad - (wide ? 0 : cap + 32)
-    const big = figure > cap * 1.6
-    // A name shares its line with the figure, except under a big one in a tall frame, and never runs off it.
+    const width = f.w - 2 * f.x
     const nameWidth = r.name.length * f.text * 0.57
-    const room = f.w - 2 * f.x - (big ? 0 : f.text * 3)
-    const extra = i === 0 ? f.h - (story ? title : 0) - heights.reduce((a, x) => a + x, 0) : 0
+    // A name goes under a big figure in a tall frame, or when it is long, and else shares its line. It never runs off.
+    const under = !wide || nameWidth > width * 0.55
+    const figure = h - 2 * pad - (under ? cap + 32 : 0)
+    const big = figure > cap * 1.6
+    const room = width - (big ? 0 : f.text * 3)
+    const over = i === 0 ? extra : 0
     return (
       <div
         key={r.name}
-        className={cn('flex shrink-0', !big ? 'items-center justify-between gap-10' : wide ? 'items-end justify-between gap-10' : 'flex-col justify-end gap-8')}
-        style={{ height: h + extra, padding: `${pad + (story ? 0 : extra)}px ${f.x}px ${pad + (story ? extra : 0)}px`, ...tones[i % 3] }}
+        className={cn('flex shrink-0', !big ? 'items-center justify-between gap-10' : under ? 'flex-col justify-end gap-8' : 'items-end justify-between gap-10')}
+        style={{ height: h + over, padding: `${pad + (story ? 0 : over)}px ${f.x}px ${pad + (story ? over : 0)}px`, color: tones[i % 3].color }}
       >
-        {big ? <Figure text={fmtPercent(r.share, 0)} width={f.w - 2 * f.x - (wide ? nameWidth + 40 : 0)} maxHeight={figure} fill={false} /> : <Line cap={cap}>{fmtPercent(r.share, 0)}</Line>}
+        {big ? <Figure text={fmtPercent(r.share, 0)} width={width - (under ? 0 : nameWidth + 40)} maxHeight={figure} fill={false} /> : <Line cap={cap}>{fmtPercent(r.share, 0)}</Line>}
         <Line cap={cap} size={Math.floor(Math.min(1, room / nameWidth) * f.text)}>
           {r.name}
         </Line>
@@ -213,11 +226,11 @@ function Models({ s, period, size }: { s: ShareSummary; period: string; size: Si
   })
   const heading = <Pair size={size} first="AI tokens by model" second={period} />
   return (
-    <Frame size={size} tone="color">
+    <Frame size={size} tone="color" bands={story ? [{ background: '#000', height: title }, ...fills.toReversed()] : fills}>
       {story ? (
         <>
-          <div style={{ height: title, padding: `${f.top}px ${f.x}px 0`, ...TONES.black }}>{heading}</div>
-          {bands.reverse()}
+          <div style={{ height: title, padding: `${f.top}px ${f.x}px 0`, color: ORANGE }}>{heading}</div>
+          {bands.toReversed()}
         </>
       ) : (
         <>
@@ -344,14 +357,14 @@ function Rhythm({ w, period, size }: { w: Wrapped; period: string; size: Size })
   const label = `of AI tokens on ${WEEKDAYS[best]}s`
   const peak = `Busiest hour: ${WEEKDAYS[Math.floor(top / 24)]} ${hourName(top % 24)}`
 
-  const ground = f.text * 1.9 + (size === 'story' ? f.bottom - 48 : 0)
+  const ground = Math.round(f.text * 1.9) + (size === 'story' ? f.bottom - 48 : 0)
   const tall = wide ? 205 : size === 'portrait' ? 420 : 440
   const column = f.w / hours.length
   const day = f.w / 7
   const line = (from: number, to: number) =>
     `M${from * column},${tall}` + hours.slice(from, to).map((n, i) => `V${(tall * (1 - n / max)).toFixed(1)}H${((from + i + 1) * column).toFixed(2)}`).join('') + `V${tall + ground}H${from * column}Z`
   return (
-    <Frame size={size} tone="white">
+    <Frame size={size} tone="white" bands={[{ background: '#fff', height: f.h - ground }, { background: '#000', height: ground }]}>
       <Inset size={size}>
         <Pair size={size} first="AI tokens by day and hour" second={period} />
       </Inset>
@@ -387,13 +400,19 @@ function Versus({ s, prev, period, prevName, size }: { s: ShareSummary; prev: Sh
     { name: month, tokens: s.tokens, background: '#000', color: '#fff' },
     { name: prevName, tokens: prev.tokens, background: '#fff', color: '#000' },
   ]
+  const below = size === 'story' ? f.bottom - 40 : 0
+  const fills = [
+    { background: ORANGE, height: f.h - below - 2 * bar },
+    ...rows.map((r) => ({ background: r.tokens === max ? r.background : ORANGE, height: bar })),
+    { background: ORANGE, height: below },
+  ]
   return (
-    <Frame size={size} tone="color">
+    <Frame size={size} tone="color" bands={fills}>
       <div className="flex flex-1 flex-col justify-between" style={{ padding: `${f.top}px ${f.x}px ${wide ? 44 : 60}px` }}>
         <Pair size={size} first={`AI tokens compared with ${prevName}`} second={period} />
         <Figure text={change(s.tokens, prev.tokens)} width={width} maxHeight={wide ? 312 : 480} />
       </div>
-      <div className="flex flex-col" style={{ paddingBottom: size === 'story' ? f.bottom - 40 : 0 }}>
+      <div className="flex flex-col" style={{ paddingBottom: below }}>
         {rows.map((r) => {
           const tokens = compact(r.tokens).join('')
           const length = (r.tokens / max) * f.w
@@ -401,7 +420,7 @@ function Versus({ s, prev, period, prevName, size }: { s: ShareSummary; prev: Sh
           const inside = length > f.x + 440
           return (
             <div key={r.name} className="relative flex flex-col justify-center gap-7 whitespace-nowrap" style={{ height: bar, paddingLeft: inside ? f.x : Math.max(f.x, length + 32), color: inside ? r.color : '#000' }}>
-              <div className="absolute inset-y-0 left-0" style={{ width: length, background: r.background }} />
+              {r.tokens < max && <div className="absolute inset-y-0 left-0" style={{ width: length, background: r.background }} />}
               {wide ? (
                 <span className="relative">{`${tokens} in ${r.name}`}</span>
               ) : (
@@ -443,8 +462,11 @@ function Conversations({ s, period, size }: { s: ShareSummary; period: string; s
     ...(longest ? [{ text: fmtNumber(longest.requests), label: `${requestWord(longest.requests)} in the longest`, ...TONES.dark }] : []),
     { text: short(mean), label: `${requestWord(mean)} on average`, ...TONES.color },
   ]
+  const below = size === 'story' ? f.bottom - 50 : 0
+  const heights = facts.map((_, i) => 290 + (i === facts.length - 1 ? below : 0))
+  const fills = facts.map((x, i) => ({ background: x.background, height: heights[i] }))
   return (
-    <Frame size={size} tone="white">
+    <Frame size={size} tone="white" bands={[{ background: '#fff', height: f.h - heights.reduce((a, h) => a + h, 0) }, ...fills]}>
       <div className="flex flex-1 flex-col justify-between" style={{ padding: `${f.top}px ${f.x}px 60px` }}>
         {heading}
         <div style={{ color: ORANGE }}>
@@ -455,7 +477,7 @@ function Conversations({ s, period, size }: { s: ShareSummary; period: string; s
         <div
           key={x.label}
           className="flex flex-col justify-center gap-7 whitespace-nowrap"
-          style={{ height: 290 + (size === 'story' && i === facts.length - 1 ? f.bottom - 50 : 0), padding: `0 ${f.x}px ${size === 'story' && i === facts.length - 1 ? f.bottom - 50 : 0}px`, background: x.background, color: x.color }}
+          style={{ height: heights[i], padding: `0 ${f.x}px ${heights[i] - 290}px`, color: x.color }}
         >
           <Figure text={x.text} width={width} maxHeight={140} fill={false} />
           <span>{x.label}</span>

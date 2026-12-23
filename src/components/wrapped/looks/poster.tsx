@@ -253,8 +253,8 @@ function Line({ cap, size, children }: { cap: number; size?: number; children: R
   )
 }
 
-/** GitHub's own levels in its dark theme, none to most. */
-const LEVELS = ['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353']
+/** GitHub's greens, none to most, a step brighter than its dark theme so a quiet day still shows at feed size. */
+const LEVELS = ['#161b22', '#0a7a3a', '#1fa04a', '#3ccb5f', '#8df29a']
 
 const localDate = (d: { date: string }) => new Date(`${d.date}T00:00`)
 
@@ -322,20 +322,37 @@ function GitHub({ github, size }: { github: NonNullable<LookData['github']>; siz
   )
 }
 function Value({ s, w, soFar, period, size }: { s: ShareSummary; w: Wrapped; soFar: boolean; period: string; size: Size }) {
+  const width = FRAME[size].w - 2 * FRAME[size].x
   const days = soFar ? Math.min(w.perDay.length, dayIndex(w.from, Date.now()) + 1) : w.perDay.length
   const plan = s.planPrice && s.planPrice * w.months
   const times = plan ? s.value / plan : 0
-  const second = plan && times >= 1.05 ? `${short(times)} times the ${usd(plan).replace('.00', '')} plan cost` : `${usd((s.value / s.tokens) * 1e6)} per million tokens`
+  const facts = [
+    [usd(s.value / days), 'a day'],
+    plan && times >= 1.05 ? [short(times), `times the ${usd(plan).replace('.00', '')} plan cost`] : [usd((s.value / s.tokens) * 1e6), 'per million tokens'],
+  ]
+  const [day, second] = facts.map((x) => x.join(' '))
+  const exact = s.value < 1e6
   return (
     <Frame size={size} tone="black">
       <Inset size={size}>
         <Pair size={size} first="Value at API prices" second={period} />
-        {size === 'wide' || s.value < 1000 ? (
-          <Figure text={usd(s.value)} width={FRAME[size].w - 2 * FRAME[size].x} maxHeight={size === 'wide' ? 330 : 480} clear />
+        {size === 'wide' || exact ? (
+          <Figure text={usd(s.value)} width={width} maxHeight={330} clear />
         ) : (
           <Compact value={s.value} prefix="$" size={size} />
         )}
-        <Pair size={size} first={`${usd(s.value / days)} a day`} second={second} />
+        {size === 'wide' || !exact ? (
+          <Pair size={size} first={day} second={second} />
+        ) : (
+          <div className="flex flex-col gap-12">
+            {facts.map(([figure, label]) => (
+              <div key={label} className="flex flex-col gap-5 whitespace-nowrap">
+                <Figure text={figure} width={width} maxHeight={140} fill={false} clear />
+                <span>{label}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </Inset>
     </Frame>
   )

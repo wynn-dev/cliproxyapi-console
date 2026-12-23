@@ -12,12 +12,14 @@ test('names models the way people write them', () => {
   assert.equal(modelName('o3'), 'o3')
 })
 
-test('splits a compact figure from its unit, in three digits', () => {
+test('writes a figure exactly below a million, and in three digits and a unit from there', () => {
   assert.deepEqual(compact(77_600_000_000), ['77.6', 'B'])
   assert.deepEqual(compact(78_010_000_000), ['78.0', 'B'])
   assert.deepEqual(compact(1_240_000_000), ['1.24', 'B'])
   assert.deepEqual(compact(212_000_000_000), ['212', 'B'])
   assert.deepEqual(compact(999_960_000), ['1.00', 'B'])
+  assert.deepEqual(compact(1_000_000), ['1.00', 'M'])
+  assert.deepEqual(compact(999_960), ['999,960', ''])
   assert.deepEqual(compact(812), ['812', ''])
 })
 

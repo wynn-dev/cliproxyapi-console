@@ -6,13 +6,13 @@ export function usd(v: number) {
   return v.toLocaleString('en', { style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits })
 }
 
-export const UNITS = { K: 'thousand', M: 'million', B: 'billion', T: 'trillion' }
+export const UNITS = { M: 'million', B: 'billion', T: 'trillion' }
 
-/** "77.6" and "B". Always three digits ("78.0", "1.24", "212"), so a short figure still fills its frame. */
+/** "77.6" and "B", from a million up; below it the exact number. Always three digits ("78.0", "1.24", "212"), so a short figure still fills its frame. */
 export function compact(v: number): [string, keyof typeof UNITS | ''] {
+  if (v < 1e6) return [fmtNumber(Math.round(v)), '']
   const text = fmtCompact(v)
   const unit = text.slice(-1)
-  if (!(unit in UNITS)) return [text, '']
   const n = v / 1000 ** ('KMBT'.indexOf(unit) + 1)
   return [n < 9.995 ? n.toFixed(2) : n < 99.95 ? n.toFixed(1) : text.slice(0, -1), unit as keyof typeof UNITS]
 }

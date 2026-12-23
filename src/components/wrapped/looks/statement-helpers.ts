@@ -1,5 +1,6 @@
 import type { GitHubContributions, GitHubDay, ShareSummary } from '@/lib/types'
 import type { Wrapped } from '@/lib/wrapped'
+import { modelTotals } from './models.ts'
 import type { LookData } from './types'
 
 function localDay(from: number, offset: number) {
@@ -9,66 +10,6 @@ function localDay(from: number, offset: number) {
 
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-/** Proper title-case display name for a model id (e.g. "claude-opus-5-5" → "Claude Opus 5.5"). */
-export function formatModelName(raw: string): string {
-  let m = raw
-    .trim()
-    .replace(/^(?:gemini-api:\/\/|models\/|anthropic\/|openai\/|google\/)/i, '')
-    .replace(/\s*\([a-z]+\)$/i, '')
-
-  // Strip trailing date stamps and stable revision numbers.
-  m = m
-    .replace(/-\d{8}(?=$|-)/g, '')
-    .replace(/-\d{4}-\d{2}-\d{2}(?=$|-)/g, '')
-    .replace(/-\d{2}-\d{4}(?=$|-)/g, '')
-    .replace(/-\d{2}-\d{2}(?=$|-)/g, '')
-    .replace(/-00\d$/i, '')
-
-  // Strip reasoning/context/preview suffixes that aren't separate product names.
-  const suffix = /(?<!codex)-(minimal|none|low|medium|high|xhigh|max|thinking|extended|reasoning|preview|experimental|fast|customtools|latest|1m|exp|s)$/i
-  while (suffix.test(m)) m = m.replace(suffix, '')
-
-  // Join hyphenated version numbers ("5-5" → "5.5", "3-1" → "3.1").
-  m = m.replace(/(\d)-(\d+)(?=$|-)/g, '$1.$2')
-
-  const lower = m.toLowerCase()
-  if (/^o\d+(?:\.\d+)?(?:-mini|-pro)?$/.test(lower)) {
-    return lower.replace(/-pro$/, ' Pro').replace(/-mini$/, ' mini')
-  }
-
-  // Handle "flash-lite" as one hyphenated product token.
-  const tokens = m.split(/[-_\s]+/).filter(Boolean)
-  const out: string[] = []
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i]
-    const tl = t.toLowerCase()
-    const next = tokens[i + 1]?.toLowerCase()
-
-    if (tl === 'gpt' && next && /^\d/.test(next)) {
-      out.push(`GPT-${tokens[i + 1]}`)
-      i++
-      continue
-    }
-    if (tl === 'flash' && next === 'lite') {
-      out.push('Flash-Lite')
-      i++
-      continue
-    }
-    if (tl === 'gpt') {
-      out.push('GPT')
-    } else if (tl === 'mini' || tl === 'nano') {
-      out.push(tl)
-    } else if (/^\d/.test(t)) {
-      out.push(t)
-    } else if (tl === 'ai' || tl === 'llm' || tl === 'api' || tl === 'glm') {
-      out.push(tl.toUpperCase())
-    } else {
-      out.push(t[0].toUpperCase() + t.slice(1).toLowerCase())
-    }
-  }
-  return out.join(' ') || raw
-}
-
 export interface ModelRow {
   name: string
   tokens: number
@@ -77,16 +18,7 @@ export interface ModelRow {
 
 /** Merge top models by proper display name, capping at 5 rows and adding an Other slice when meaningful. */
 export function buildModelRows(s: ShareSummary): ModelRow[] {
-  const byName = new Map<string, number>()
-  for (const m of s.topModels) {
-    if (m.tokens <= 0) continue
-    const name = formatModelName(m.model)
-    byName.set(name, (byName.get(name) ?? 0) + m.tokens)
-  }
-  const rows: ModelRow[] = [...byName.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 5)
-    .map(([name, tokens]) => ({ name, tokens }))
+  const rows: ModelRow[] = modelTotals(s).slice(0, 5)
 
   const shown = rows.reduce((sum, r) => sum + r.tokens, 0)
   const remainder = s.tokens - shown
@@ -186,14 +118,6 @@ export function fmtHourLabel(hour: number): string {
   if (h < 12) return `${h} am`
   if (h === 12) return '12 pm'
   return `${h - 12} pm`
-}
-
-/** Readable time range for each day-part id (plain words, no personality labels). */
-export const DAY_PART_RANGE: Record<Wrapped['personality']['id'], string> = {
-  'early-bird': '5 to 9 am',
-  daytime: '9 am to 5 pm',
-  evening: '5 to 10 pm',
-  'night-owl': '10 pm to 5 am',
 }
 
 /** Signed percentage delta with true minus sign, e.g. "+21%", "−14%", "0%". */

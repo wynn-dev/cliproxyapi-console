@@ -1,9 +1,9 @@
 import { fmtCompact, fmtDuration, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
 import { PRICES_AS_OF } from '@/lib/prices'
+import { modelTotals } from './models'
 import {
   buildFullYearWeeks,
   buildModelRows,
-  DAY_PART_RANGE,
   fmtDeltaPct,
   fmtDeltaPts,
   fmtDollars,
@@ -12,7 +12,6 @@ import {
   fmtPriceDate,
   fmtShare,
   formatGitHubPeriod,
-  formatModelName,
   formatStatementPeriod,
   monthMarkersFor,
 } from './statement-helpers'
@@ -142,8 +141,9 @@ function CoverSlide({ data, size }: { data: LookData; size: Size }) {
   const periodTitle = formatStatementPeriod(w, period)
   const tokenText = fmtCompact(s.tokens)
   const valueText = fmtUsd(s.value)
-  const topName = s.topModel ? formatModelName(s.topModel.model) : null
-  const topShare = s.topModel && s.tokens ? fmtShare(s.topModel.tokens, s.tokens) : null
+  const top = modelTotals(s)[0]
+  const topName = top?.name
+  const topShare = top && s.tokens ? fmtShare(top.tokens, s.tokens) : null
 
   if (size !== 'wide') {
     const isStory = size === 'story'
@@ -1068,8 +1068,8 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
   const periodTitle = formatStatementPeriod(w, period)
   const peakHour = w.byHour.reduce((best, n, h) => (n > w.byHour[best] ? h : best), 0)
   const maxHour = Math.max(1, ...w.byHour)
-  const windowLabel = DAY_PART_RANGE[w.personality.id]
-  const windowShare = `${Math.round(w.personality.share * 100)}%`
+  const windowLabel = w.dayPart.range
+  const windowShare = `${Math.round(w.dayPart.share * 100)}%`
   const weekendShare = `${Math.round(w.weekendShare * 100)}%`
 
   const ticks = [

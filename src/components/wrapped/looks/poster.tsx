@@ -4,7 +4,8 @@ import { fmtNumber, fmtPercent } from '@/lib/format'
 import type { GitHubDay, ShareSummary } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { dayIndex, type Wrapped } from '@/lib/wrapped'
-import { UNITS, change, compact, hourName, modelName, requestCount, requestWord, short, usd, yearLabel } from './poster-text'
+import { modelTotals } from './models'
+import { UNITS, change, compact, hourName, requestCount, requestWord, short, usd, yearLabel } from './poster-text'
 import { SIZES, type LookData, type Size, type WrappedLook } from './types'
 
 /**
@@ -182,9 +183,9 @@ function Models({ s, period, size }: { s: ShareSummary; period: string; size: Si
   const f = FRAME[size]
   const wide = size === 'wide'
   const cap = f.text * 0.73
-  const shares = new Map<string, number>()
-  for (const m of s.topModels) shares.set(modelName(m.model), (shares.get(modelName(m.model)) ?? 0) + m.tokens / s.tokens)
-  const rows = [...shares].map(([name, share]) => ({ name, share })).filter((r, i) => i === 0 || (i < 4 && r.share >= 0.01))
+  const rows = modelTotals(s)
+    .map((m) => ({ name: m.name, share: m.tokens / s.tokens }))
+    .filter((r, i) => i === 0 || (i < 4 && r.share >= 0.01))
   const rest = 1 - rows.reduce((a, r) => a + r.share, 0)
   if (rest >= 0.01) rows.push({ name: 'Other models', share: rest })
 

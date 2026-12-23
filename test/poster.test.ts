@@ -1,16 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { change, compact, hourName, modelName, requestCount, usd, yearLabel } from '../src/components/wrapped/looks/poster-text.ts'
-
-test('names models the way people write them', () => {
-  assert.equal(modelName('claude-opus-5-5'), 'Claude Opus 5.5')
-  assert.equal(modelName('claude-haiku-4-5-20251001'), 'Claude Haiku 4.5')
-  assert.equal(modelName('claude-sonnet-5'), 'Claude Sonnet 5')
-  assert.equal(modelName('gpt-6.3-astra'), 'GPT-6.3 Astra')
-  assert.equal(modelName('gemini-4-neon-high'), 'Gemini 4 Neon')
-  assert.equal(modelName('openrouter/gpt-oss-120b'), 'GPT-OSS 120B')
-  assert.equal(modelName('o3'), 'o3')
-})
+import { change, compact, hourName, requestCount, usd, yearLabel } from '../src/components/wrapped/looks/poster-text.ts'
 
 test('writes a figure exactly below a million, and in three digits and a unit from there', () => {
   assert.deepEqual(compact(77_600_000_000), ['77.6', 'B'])

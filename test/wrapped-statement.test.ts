@@ -8,7 +8,6 @@ import {
   fmtHourLabel,
   fmtMultiple,
   formatGitHubPeriod,
-  formatModelName,
   formatStatementPeriod,
   monthMarkersFor,
 } from '../src/components/wrapped/looks/statement-helpers.ts'
@@ -45,22 +44,6 @@ function baseSummary(overrides: Partial<ShareSummary> = {}): ShareSummary {
 }
 
 describe('Statement wrapped helpers', () => {
-  test('formatModelName produces clean proper model names without raw ids', () => {
-    assert.equal(formatModelName('claude-opus-5-5'), 'Claude Opus 5.5')
-    assert.equal(formatModelName('claude-opus-5-6'), 'Claude Opus 5.6')
-    assert.equal(formatModelName('claude-fable-5-2'), 'Claude Fable 5.2')
-    assert.equal(formatModelName('claude-haiku-4-5-20251001'), 'Claude Haiku 4.5')
-    assert.equal(formatModelName('gpt-6.3-astra'), 'GPT-6.3 Astra')
-    assert.equal(formatModelName('gpt-5.4-mini'), 'GPT-5.4 mini')
-    assert.equal(formatModelName('gemini-4-neon-high'), 'Gemini 4 Neon')
-    assert.equal(formatModelName('gemini-4-neon-s'), 'Gemini 4 Neon')
-    assert.equal(formatModelName('gemini-3.5-flash-lite'), 'Gemini 3.5 Flash-Lite')
-    assert.equal(formatModelName('gemini-3.1-pro-preview'), 'Gemini 3.1 Pro')
-    assert.equal(formatModelName('anthropic/claude-opus-5-5-20261101-extended-thinking'), 'Claude Opus 5.5')
-    assert.equal(formatModelName('o3'), 'o3')
-    assert.equal(formatModelName('o4-mini'), 'o4 mini')
-  })
-
   test('buildModelRows merges duplicate display names and appends Other for meaningful remainders', () => {
     const s = baseSummary({
       tokens: 1000,

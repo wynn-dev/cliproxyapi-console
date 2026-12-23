@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import { fmtCompact, fmtNumber } from '@/lib/format'
+import { fmtCompact, fmtNumber, fmtPercent } from '@/lib/format'
 import type { ShareSummary } from '@/lib/types'
 import { dayDate, dayIndex, deriveWrapped, type Wrapped } from '@/lib/wrapped'
 import {
@@ -20,7 +20,6 @@ import {
   layoutWeeks,
   levels,
   modelColors,
-  modelTitle,
   span,
   textWidth,
   unitFor,
@@ -28,6 +27,7 @@ import {
   type Frame,
   type Weeks,
 } from './grid-geometry'
+import { modelTotals } from './models'
 import type { LookData, Size, SlideId, WrappedLook } from './types'
 
 /**
@@ -333,11 +333,11 @@ function GitHub({ f, github: { days, total, year, soFar } }: { f: Frame; github:
 
 /** The models with half a percent of the tokens or more, at most five lines with the rest as one. */
 function modelRows(s: ShareSummary) {
-  const seen = s.topModels.filter((m) => m.tokens / s.tokens >= 0.005)
+  const seen = modelTotals(s).filter((m) => m.tokens / s.tokens >= 0.005)
   const rest = (n: number) => s.tokens - seen.slice(0, n).reduce((a, m) => a + m.tokens, 0)
   const top = seen.slice(0, seen.length >= 5 && rest(5) / s.tokens >= 0.005 ? 4 : 5)
-  const colors = modelColors(top.map((m) => m.model))
-  const rows = top.map((m, i) => ({ name: modelTitle(m.model), tokens: m.tokens, color: colors[i] }))
+  const colors = modelColors(top.map((m) => m.name))
+  const rows = top.map((m, i) => ({ ...m, color: colors[i] }))
   if (rest(top.length) / s.tokens >= 0.005) rows.push({ name: 'Other models', tokens: rest(top.length), color: REST })
   return rows.map((r) => ({ ...r, share: r.tokens / s.tokens }))
 }
@@ -375,8 +375,10 @@ function Models({ f, data }: { f: Frame; data: LookData }) {
         f={f}
         squares={rows.flatMap((r, i) =>
           Array.from({ length: 10 * deep }, (_, k) => {
+            // By the percentage beside it, so no sliver of a square shows for the rest of a percent.
+            const tenths = Math.max(1, Math.round(r.share * 100)) / 10
             const q = cell(x + (k % 10) * pitch, top + i * (block + between) + above + Math.floor(k / 10) * pitch, pitch)
-            const full = Math.round(Math.min(1, Math.max(0, r.share * 10 - (k % 10))) * q.w * 2) / 2
+            const full = Math.round(Math.min(1, Math.max(0, tenths - (k % 10))) * q.w * 2) / 2
             return [
               { ...q, fill: TOKENS[0] },
               { ...q, w: full, fill: r.color },
@@ -430,7 +432,7 @@ function Value({ f, data }: { f: Frame; data: LookData }) {
   const times = cost && s.value / cost
   const facts = [
     priced > 0 && s.value / priced >= 5e-9 && `${usd((s.value / priced) * 1e6)} per million tokens`,
-    s.cacheHitRate != null && `${Math.floor(s.cacheHitRate * 100)}% of input came from cache`,
+    s.cacheHitRate != null && `${fmtPercent(s.cacheHitRate)} of input came from cache`,
     s.planPrice && times && times >= 0.1 && `${times >= 10 ? fmtNumber(Math.round(times)) : times.toFixed(1)} times a ${usd(s.planPrice)} plan${period.allTime && w.months > 1 ? ` for ${w.months} months` : ''}`,
   ].filter((l) => typeof l === 'string')
   const unit = unitFor(s.value, 0.01)

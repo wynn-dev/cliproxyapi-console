@@ -24,21 +24,6 @@ export const short = (n: number) => (n < 9.95 ? String(Number(n.toFixed(1))) : f
 export const requestWord = (n: number) => (short(n) === '1' ? 'request' : 'requests')
 export const requestCount = (n: number) => `${short(n)} ${requestWord(n)}`
 
-const WORDS: Record<string, string> = { gpt: 'GPT', oss: 'OSS', glm: 'GLM', deepseek: 'DeepSeek' }
-
-/** "claude-opus-5-5" → "Claude Opus 5.5", "gpt-6.3-astra" → "GPT-6.3 Astra". */
-export function modelName(id: string) {
-  return id
-    .split('/')
-    .pop()!
-    .replace(/-\d{6,8}$|-(minimal|low|medium|high|xhigh|tiered|preview)$/, '')
-    .replace(/(?<=-\d{1,2})-(?=\d{1,2}(-|$))/g, '.')
-    .split('-')
-    .map((w) => WORDS[w] ?? (/^[a-z]?\d+b$/.test(w) ? w.toUpperCase() : /^o\d$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)))
-    .join(' ')
-    .replace(/^GPT /, 'GPT-')
-}
-
 /** "+21%", "−8%", "0%". */
 export function change(now: number, before: number) {
   const percent = Math.round((now / before - 1) * 100)

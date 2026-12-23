@@ -118,34 +118,20 @@ export function unitFor(total: number, least: number) {
   for (let ten = least; ; ten *= 10) for (const n of [1, 2, 5]) if (total / (n * ten) <= 60) return n * ten
 }
 
-const WORDS: Record<string, string> = { gpt: 'GPT', claude: 'Claude', gemini: 'Gemini', glm: 'GLM', xhigh: 'xHigh' }
-
-/** A model id as people write it: "claude-opus-5-5" is "Claude Opus 5.5", "gpt-6.3-astra" "GPT-6.3 Astra". */
-export function modelTitle(id: string) {
-  const name = id
-    .replace(/^.*\//, '')
-    .replace(/-20\d{6}$/, '')
-    .replace(/(\d)-(?=\d)/g, '$1.')
-    .split('-')
-    .map((w) => WORDS[w] ?? w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ')
-  return name.replace(/^GPT (?=\d)/, 'GPT-')
-}
-
 /** Everything after the named models. */
 export const REST = '#B9B4AA'
 const FAMILIES: [RegExp, string[]][] = [
-  [/claude/, ['#FF3D0A', '#FFC61A', '#FF9CC2', '#7A0C2E', '#FF8A00']],
-  [/gpt|codex|^o\d/, ['#141414', '#6B6B6B', '#3D3D3D', '#8A8A8A', '#555555']],
-  [/gemini/, ['#2459FF', '#8FB6FF', '#0B2A8C', '#5C8BFF', '#14389E']],
+  [/claude/i, ['#FF3D0A', '#FFC61A', '#FF9CC2', '#7A0C2E', '#FF8A00']],
+  [/gpt|codex|^o\d/i, ['#141414', '#6B6B6B', '#3D3D3D', '#8A8A8A', '#555555']],
+  [/gemini/i, ['#2459FF', '#8FB6FF', '#0B2A8C', '#5C8BFF', '#14389E']],
 ]
 const OTHERS = ['#0C8F42', '#8BE69B', '#06401F', '#0C8F42', '#8BE69B']
 
 /** A colour per model: its maker's, in another shade for each further model of the same maker. */
-export function modelColors(ids: string[]) {
+export function modelColors(names: string[]) {
   const seen = new Map<string[], number>()
-  return ids.map((id) => {
-    const shades = FAMILIES.find(([re]) => re.test(id))?.[1] ?? OTHERS
+  return names.map((name) => {
+    const shades = FAMILIES.find(([re]) => re.test(name))?.[1] ?? OTHERS
     const n = seen.get(shades) ?? 0
     seen.set(shades, n + 1)
     return shades[n % shades.length]

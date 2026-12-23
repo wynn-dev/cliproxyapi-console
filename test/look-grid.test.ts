@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { FRAMES, JOINT, layoutCount, layoutWeeks, levels, modelColors, modelTitle, unitFor } from '../src/components/wrapped/looks/grid-geometry.ts'
+import { FRAMES, JOINT, layoutCount, layoutWeeks, levels, modelColors, unitFor } from '../src/components/wrapped/looks/grid-geometry.ts'
 
 test('every day is a whole square inside its room, for a month and for a year', () => {
   for (const f of Object.values(FRAMES))
@@ -44,9 +44,6 @@ test('levels are quarters of the days with tokens', () => {
   assert.deepEqual(levels([0, 0]), [0, 0])
 })
 
-test('models read as names, each in a colour of its own', () => {
-  assert.equal(modelTitle('claude-opus-5-5'), 'Claude Opus 5.5')
-  assert.equal(modelTitle('gpt-6.3-astra'), 'GPT-6.3 Astra')
-  assert.equal(modelTitle('gemini-4-neon-high'), 'Gemini 4 Neon High')
-  assert.equal(new Set(modelColors(['claude-opus-5-5', 'claude-opus-5-6', 'gpt-6.3-astra', 'gemini-4-neon', 'glm-5'])).size, 5)
+test('each model has a colour of its own', () => {
+  assert.equal(new Set(modelColors(['Claude Opus 5.5', 'Claude Opus 5.6', 'GPT-6.3 Astra', 'Gemini 4 Neon', 'GLM 5'])).size, 5)
 })

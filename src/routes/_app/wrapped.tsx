@@ -219,7 +219,7 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
   const prev = !allTime && !inProgress && previous.data && previous.data.tokens > 0 ? previous.data : undefined
   const data: LookData = {
     s,
-    w: deriveWrapped(s, allTime ? { from: start, days: dayIndex(start, now) + 1, allTime } : { from, days }),
+    w: deriveWrapped(s, allTime ? { from: start, days: dayIndex(start, now) + 1 } : { from, days }),
     period: { name, soFar: inProgress, allTime },
     prev,
     prevName: prev && monthName(previousMonth(month)).split(' ')[0],

@@ -227,9 +227,10 @@ export function PlanPriceField({ planPrice, onChange }: { planPrice: number | nu
 
 /**
  * Copy image, download and copy link for share images. Call reset() whenever what an image shows
- * changes (names, plan price): the link shown is dropped, and so is one still being made.
+ * changes (names, plan price): the link shown is dropped, and so is one still being made. The PNG is
+ * `pixelRatio` times the element's size.
  */
-export function useShareActions() {
+export function useShareActions({ pixelRatio = 2 } = {}) {
   const [link, setLink] = useState<string>()
   const [busy, setBusy] = useState<string>()
   const version = useRef(0)
@@ -256,7 +257,7 @@ export function useShareActions() {
       run(
         id,
         async () => {
-          const how = await copyPng(renderPng(node), filename)
+          const how = await copyPng(renderPng(node, pixelRatio), filename)
           toast.success(how === 'copied' ? 'Image copied to clipboard' : 'Image downloaded', {
             description: how === 'downloaded' ? 'This browser only copies images on HTTPS or localhost.' : undefined,
           })
@@ -264,13 +265,13 @@ export function useShareActions() {
         'Could not copy the image',
       ),
     download: (node: HTMLElement, filename: string, id = 'download') =>
-      run(id, async () => downloadBlob(await renderPng(node), filename), 'Could not download the image'),
+      run(id, async () => downloadBlob(await renderPng(node, pixelRatio), filename), 'Could not download the image'),
     copyLink: (node: HTMLElement, button: HTMLElement) => {
       const started = version.current
       return run(
         'link',
         async () => {
-          const url = await uploadSnapshot(await renderPng(node))
+          const url = await uploadSnapshot(await renderPng(node, pixelRatio))
           if (version.current !== started) return
           setLink(url)
           await copyText(url, button).then(

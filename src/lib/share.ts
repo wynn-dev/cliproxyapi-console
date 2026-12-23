@@ -6,9 +6,9 @@ import { consoleApi } from './api'
  * and upload it as a public snapshot.
  */
 
-/** The element as a 2× PNG, on its own background so it reads the same in light and dark mode. */
-export async function renderPng(node: HTMLElement) {
-  const blob = await toBlob(node, { pixelRatio: 2, backgroundColor: getComputedStyle(node).backgroundColor, cacheBust: true })
+/** The element as a PNG of `pixelRatio` times its size, on its own background so it reads the same in light and dark mode. */
+export async function renderPng(node: HTMLElement, pixelRatio: number) {
+  const blob = await toBlob(node, { pixelRatio, backgroundColor: getComputedStyle(node).backgroundColor, cacheBust: true })
   if (!blob) throw new Error('Could not render the image')
   return blob
 }

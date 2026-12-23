@@ -186,6 +186,24 @@ export interface ShareSummary {
   planPrice: number | null
 }
 
+export interface GitHubUsername {
+  githubUsername: string | null
+}
+
+export interface GitHubDay {
+  /** Calendar date on GitHub, YYYY-MM-DD. */
+  date: string
+  count: number
+  level: 0 | 1 | 2 | 3 | 4
+}
+
+export interface GitHubContributions {
+  username: string
+  total: number
+  /** Oldest first, including both endpoints and days with no contributions. */
+  days: GitHubDay[]
+}
+
 export interface UsageFacets {
   models: string[]
   providers: string[]

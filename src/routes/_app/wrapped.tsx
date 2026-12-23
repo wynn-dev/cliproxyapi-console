@@ -1,59 +1,30 @@
 import { useQuery } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { DownloadIcon, GiftIcon, ImageIcon, LinkIcon, PlayIcon, TriangleAlertIcon } from 'lucide-react'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { PageHeader } from '@/components/common'
 import { PlanPriceField, ShareLink, useShareActions } from '@/components/share-card'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty'
-import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { Switch } from '@/components/ui/switch'
-import { SlideCanvas } from '@/components/wrapped/canvas'
-import {
-  AccountsSlide,
-  AwardsSlide,
-  BusiestDaySlide,
-  CacheSlide,
-  CalendarSlide,
-  ConversationsSlide,
-  ModelsSlide,
-  NumbersSlide,
-  RhythmSlide,
-  StackSlide,
-  SummarySlide,
-  ValueSlide,
-  VersusSlide,
-} from '@/components/wrapped/slides'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { ImageFrame } from '@/components/wrapped/frame'
+import { GITHUB_USERNAME_KEY, GitHubField } from '@/components/wrapped/github-field'
+import { LOOKS } from '@/components/wrapped/looks'
+import type { LookData, Size, SlideId } from '@/components/wrapped/looks/types'
 import { StoryPlayer } from '@/components/wrapped/story'
 import { consoleApi } from '@/lib/api'
-import { useCredentialLabels } from '@/lib/queries'
-import { accountNames } from '@/lib/share'
-import type { ShareSummary } from '@/lib/types'
-import { accentFor, awards, dayIndex, deriveWrapped, H, W } from '@/lib/wrapped'
+import type { GitHubContributions, GitHubUsername, ShareSummary } from '@/lib/types'
+import { cn } from '@/lib/utils'
+import { dayIndex, deriveWrapped, monthName, monthPair, monthRange } from '@/lib/wrapped'
 
 export const Route = createFileRoute('/_app/wrapped')({ component: WrappedPage })
 
-/** "2026-09" → that month in the viewer's time zone, [from, to). */
-function monthRange(month: string) {
-  const [y, m] = month.split('-').map(Number)
-  return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime(), days: new Date(y, m, 0).getDate() }
-}
-
-/** The month before "2026-09", as "2026-08". */
-function previousMonth(month: string) {
-  const [y, m] = month.split('-').map(Number)
-  const d = new Date(y, m - 2, 1)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-
 /** The picker's choice for every month with usage at once. */
 const ALL = 'all'
-
-const monthName = (month: string) => new Date(`${month}-01T00:00`).toLocaleDateString('en', { month: 'long', year: 'numeric' })
 
 function lastCompleteMonth() {
   const d = new Date()
@@ -76,7 +47,7 @@ function WrappedPage() {
     <>
       <PageHeader
         title="Wrapped"
-        description="A month of traffic, or all of it, as slides to post, or to play as a story. Each one is a 1200×675 image; account names stay hidden unless you show them."
+        description="A month of traffic, or all of it, as images to post, or to play as a story. They never show account names."
         actions={
           list.length > 0 && (
             <Select value={month} onValueChange={setPicked}>
@@ -115,35 +86,110 @@ function WrappedPage() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <Recap key={month} month={month} oldest={list.at(-1)!} inProgress={month === current} hasPrevious={month !== ALL && list.includes(previousMonth(month))} />
+        <Recap key={month} month={month} months={list} current={current} />
       )}
     </>
   )
 }
 
-/** `month` is "2026-09", or ALL: from the start of `oldest`, the first month with usage, to now. */
-function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; oldest: string; inProgress: boolean; hasPrevious: boolean }) {
-  const allTime = month === ALL
-  // Fixed for the page's life: the zone for the queries, today's date for a month so far, and now for all time.
-  const [{ tz, today, now }] = useState(() => ({ tz: new Date().getTimezoneOffset(), today: new Date().getDate(), now: Date.now() }))
-  const { from, to, days } = allTime ? { ...monthRange(oldest), to: now } : monthRange(month)
-  const summary = useQuery({
+const SIZE_NAMES: { id: Size; name: string }[] = [
+  { id: 'wide', name: 'Wide' },
+  { id: 'portrait', name: 'Portrait' },
+  { id: 'story', name: 'Story' },
+]
+
+/** As many across as stay readable, so a tall image is never metres high. */
+const COLUMNS: Record<Size, string> = {
+  wide: '@3xl/main:grid-cols-2',
+  portrait: '@xl/main:grid-cols-2 @4xl/main:grid-cols-3',
+  story: '@xl/main:grid-cols-2 @3xl/main:grid-cols-3 @5xl/main:grid-cols-4',
+}
+
+const SLIDE_NAMES: Record<SlideId, string> = {
+  cover: 'Cover',
+  models: 'Models',
+  github: 'GitHub',
+  value: 'Value',
+  rhythm: 'Rhythm',
+  versus: 'Month before',
+  conversations: 'Conversations',
+}
+
+/** One of `options`, by id, remembered in this browser. */
+function useChoice<T extends { id: string }>(key: string, options: T[]) {
+  const [id, setId] = useState(() => localStorage.getItem(key))
+  const choose = (next: string) => {
+    localStorage.setItem(key, next)
+    setId(next)
+  }
+  return [options.find((o) => o.id === id) ?? options[0], choose] as const
+}
+
+function Choice({ label, options, value, onChange }: { label: string; options: { id: string; name: string }[]; value: string; onChange: (id: string) => void }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-sm text-muted-foreground">{label}</span>
+      <ToggleGroup type="single" aria-label={label} spacing={0.5} value={value} onValueChange={(v) => v && onChange(v)}>
+        {options.map((o) => (
+          <ToggleGroupItem key={o.id} value={o.id}>
+            {o.name}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+    </div>
+  )
+}
+
+const isoDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/** The GitHub graph for the calendar year of `end`, up to that day. */
+function useGitHub(end: Date) {
+  const username = useQuery({ queryKey: GITHUB_USERNAME_KEY, queryFn: () => consoleApi<GitHubUsername>('/share/github-username') })
+  const name = username.data?.githubUsername ?? null
+  const [from, to] = [`${end.getFullYear()}-01-01`, isoDate(end)]
+  const graph = useQuery({
+    queryKey: ['console', 'share', 'github', name, from, to],
+    queryFn: () => consoleApi<GitHubContributions>('/share/github', { query: { from, to } }),
+    enabled: !!name,
+    staleTime: 3_600_000,
+    // The field says what went wrong and offers to try again.
+    retry: false,
+  })
+  return { username, name, graph }
+}
+
+/** The summary of [from, to), or nothing yet without a range. */
+function useSummary(range: { from: number; to: number } | undefined, tz: number) {
+  const { from, to } = range ?? {}
+  return useQuery({
     queryKey: ['console', 'share', 'summary', from, to],
     queryFn: () => consoleApi<ShareSummary>('/share/summary', { query: { from, to, tz } }),
+    enabled: !!range,
   })
-  const before = allTime ? { from, to } : monthRange(previousMonth(month))
-  const previous = useQuery({
-    queryKey: ['console', 'share', 'summary', before.from, before.to],
-    queryFn: () => consoleApi<ShareSummary>('/share/summary', { query: { from: before.from, to: before.to, tz } }),
-    // A month so far against a whole one would always look like a drop.
-    enabled: hasPrevious && !inProgress,
-  })
-  const labels = useCredentialLabels()
-  const [showNames, setShowNames] = useState(false)
+}
+
+/** `month` is "2026-09", or ALL: from the start of the first of `months`, those with usage, to now. */
+function Recap({ month, months, current }: { month: string; months: string[]; current?: string }) {
+  const allTime = month === ALL
+  const inProgress = month === current
+  // Fixed for the page's life: the zone for the queries, and now for all time.
+  const [{ tz, now }] = useState(() => ({ tz: new Date().getTimezoneOffset(), now: Date.now() }))
+  const { from, to, days } = allTime ? { ...monthRange(months.at(-1)!), to: now } : monthRange(month)
+  const summary = useSummary({ from, to }, tz)
+  // For all time, only months that used tokens: one whose requests all failed has nothing to compare.
+  const used = (m: string) => summary.data?.hours.some((h) => h.tokens > 0 && h.t >= monthRange(m).from && h.t < monthRange(m).to)
+  const pair = allTime ? monthPair(months.filter(used), current, now) : monthPair(months, current, now, month)
+  const before = useSummary(pair?.before, tz).data
+  const later = useSummary(pair?.now, tz).data
+  const soFar = allTime || inProgress
+  const github = useGitHub(new Date(soFar ? now : to - 1))
+  const [look, setLook] = useChoice('cpa-console.wrapped-look', LOOKS)
+  const [{ id: size }, setSize] = useChoice('cpa-console.wrapped-size', SIZE_NAMES)
   const [price, setPrice] = useState<number | null>()
   const [playing, setPlaying] = useState(false)
-  const share = useShareActions()
-  const cover = useRef<HTMLDivElement>(null)
+  // The images are drawn at the pixels each size asks for.
+  const share = useShareActions({ pixelRatio: 1 })
+  const nodes = useRef(new Map<SlideId, HTMLDivElement>())
 
   if (summary.error) {
     return (
@@ -154,151 +200,96 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
       </Alert>
     )
   }
-  if (!summary.data) return <Skeleton className="aspect-video w-full max-w-[1200px]" />
+  if (!summary.data) return <Skeleton className="aspect-video w-full" />
 
   const s = { ...summary.data, planPrice: price === undefined ? summary.data.planPrice : price }
-  const names = accountNames(s.accounts.map((a) => a.key), labels, showNames)
   const name = allTime ? 'All time' : monthName(month)
-  const file = (slide: string) => `cpa-wrapped-${allTime ? 'all-time' : month}-${slide}.png`
   // All time starts on the first day with traffic, not the 1st of its month, and ends today.
   const start = allTime && s.hours.length ? new Date(s.hours[0].t).setHours(0, 0, 0, 0) : from
-  const w = deriveWrapped(s, allTime ? { from: start, days: dayIndex(start, now) + 1, allTime } : { from, days })
-  const earned = awards(s, w)
-  // A month of failed requests has rows but no tokens: only the slides that still say something.
-  const tokens = s.tokens > 0
-  // Not from the query alone: a disabled query still hands back the month cached from viewing it.
-  // All time has no month before it to compare with.
-  const prev = !allTime && !inProgress && previous.data && previous.data.tokens > 0 ? previous.data : undefined
-
-  const slides = (
-    [
-      { id: 'summary', content: <SummarySlide s={s} w={w} /> },
-      prev && { id: 'versus', content: <VersusSlide s={s} prev={prev} prevName={monthName(previousMonth(month)).split(' ')[0]} /> },
-      { id: 'value', content: <ValueSlide s={s} w={w} name={name} /> },
-      tokens && { id: 'models', content: <ModelsSlide s={s} /> },
-      (s.providers.length > 1 || s.clients.some((c) => c.name !== 'Other')) && { id: 'stack', content: <StackSlide s={s} /> },
-      s.cacheHitRate != null && { id: 'cache', content: <CacheSlide s={s} /> },
-      tokens && { id: 'busiest-day', content: <BusiestDaySlide w={w} /> },
-      tokens && { id: 'rhythm', content: <RhythmSlide w={w} /> },
-      tokens && { id: 'calendar', content: <CalendarSlide w={w} of={inProgress ? Math.max(today, w.activeDays) : w.perDay.length} /> },
-      s.sessions.count > 0 && { id: 'conversations', content: <ConversationsSlide s={s} /> },
-      tokens && { id: 'numbers', content: <NumbersSlide s={s} w={w} /> },
-      s.accounts.length > 0 && { id: 'accounts', content: <AccountsSlide s={s} names={names} /> },
-      earned.length > 0 && { id: 'awards', content: <AwardsSlide awards={earned} allTime={allTime} /> },
-    ].filter(Boolean) as { id: string; content: React.ReactNode }[]
-  ).map((slide) => ({ ...slide, accent: accentFor(slide.id) }))
+  const data: LookData = {
+    s,
+    w: deriveWrapped(s, allTime ? { from: start, days: dayIndex(start, now) + 1 } : { from, days }),
+    period: { name, soFar: inProgress, allTime },
+    versus: pair && before && later && before.tokens > 0 && later.tokens > 0 ? { title: pair.title, before: { ...pair.before, s: before }, now: { ...pair.now, s: later } } : undefined,
+    github: github.graph.data && { ...github.graph.data, year: new Date(soFar ? now : from).getFullYear(), soFar },
+  }
+  const slides = look.slides(data)
+  const file = (slide: SlideId) => `cpa-wrapped-${allTime ? 'all-time' : month}-${slide}-${look.id}-${size}.png`
+  // A link already made shows the image as it was.
+  const changed = <T,>(set: (value: T) => void) => (value: T) => {
+    set(value)
+    share.reset()
+  }
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4 border-y py-4">
-        <div className="flex items-center gap-2">
-          <Switch
-            id="wrapped-names"
-            checked={showNames}
-            onCheckedChange={(v) => {
-              setShowNames(v)
-              share.reset()
-            }}
-          />
-          <Label htmlFor="wrapped-names">Show account names</Label>
-        </div>
-        <PlanPriceField
-          planPrice={s.planPrice}
-          onChange={(v) => {
-            setPrice(v)
-            share.reset()
-          }}
-        />
-        <div className="flex gap-2">
-          <Button variant="outline" disabled={!!share.busy} onClick={(e) => share.copyLink(cover.current!, e.currentTarget)}>
-            {share.busy === 'link' ? <Spinner /> : <LinkIcon />}
-            Copy link
-          </Button>
-          <Button onClick={() => setPlaying(true)}>
-            <PlayIcon />
-            Play
-          </Button>
-        </div>
-        {share.link && (
-          <div className="w-full">
-            <ShareLink link={share.link} />
+      <div className="space-y-4 border-b pb-5">
+        <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+          <Choice label="Look" options={LOOKS} value={look.id} onChange={changed(setLook)} />
+          <Choice label="Size" options={SIZE_NAMES} value={size} onChange={changed(setSize)} />
+          <div className="ml-auto flex gap-2">
+            <Button variant="outline" disabled={!!share.busy || !slides.length} onClick={(e) => share.copyLink(nodes.current.get(slides[0].id)!, e.currentTarget)}>
+              {share.busy === 'link' ? <Spinner /> : <LinkIcon />}
+              Copy link
+            </Button>
+            <Button disabled={!slides.length} onClick={() => setPlaying(true)}>
+              <PlayIcon />
+              Play
+            </Button>
           </div>
-        )}
-      </div>
-
-      {slides.map((slide, i) => (
-        <SlideFrame
-          key={slide.id}
-          ref={i === 0 ? cover : undefined}
-          month={name}
-          accent={slide.accent}
-          busy={share.busy}
-          id={slide.id}
-          onCopy={(node) => share.copyImage(node, file(slide.id), `copy-${slide.id}`)}
-          onDownload={(node) => share.download(node, file(slide.id), `download-${slide.id}`)}
-        >
-          {slide.content}
-        </SlideFrame>
-      ))}
-
-      {playing && <StoryPlayer slides={slides} month={name} onClose={() => setPlaying(false)} />}
-    </div>
-  )
-}
-
-/**
- * One slide at its real 1200×675, scaled down to fit the page. The scale sits on a wrapper, so the
- * captured element (and the image) stays full size.
- */
-function SlideFrame({
-  ref,
-  id,
-  month,
-  accent,
-  busy,
-  onCopy,
-  onDownload,
-  children,
-}: {
-  ref?: React.RefObject<HTMLDivElement | null>
-  id: string
-  month: string
-  accent: string
-  busy?: string
-  onCopy: (node: HTMLElement) => void
-  onDownload: (node: HTMLElement) => void
-  children: React.ReactNode
-}) {
-  const box = useRef<HTMLDivElement>(null)
-  const own = useRef<HTMLDivElement>(null)
-  const node = ref ?? own
-  const [scale, setScale] = useState(1)
-  useLayoutEffect(() => {
-    const el = box.current!
-    const observer = new ResizeObserver(() => setScale(Math.min(1, el.clientWidth / W)))
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
-  return (
-    <section className="max-w-[1200px] space-y-2">
-      <div ref={box} className="overflow-hidden rounded-md border" style={{ height: H * scale }}>
-        <div style={{ width: W, height: H, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-          <SlideCanvas ref={node} accent={accent} month={month}>
-            {children}
-          </SlideCanvas>
         </div>
+        <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+          <PlanPriceField planPrice={s.planPrice} onChange={changed(setPrice)} />
+          {/* Last, so its note has the room beside it. */}
+          {!github.username.isPending && (
+            <GitHubField
+              username={github.name}
+              loading={github.graph.isFetching || github.username.isFetching}
+              error={github.username.error ?? github.graph.error}
+              onRetry={() => (github.username.error ? github.username : github.graph).refetch()}
+              onChange={share.reset}
+            />
+          )}
+        </div>
+        <ShareLink link={share.link} />
       </div>
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" size="sm" disabled={!!busy} onClick={() => onDownload(node.current!)}>
-          {busy === `download-${id}` ? <Spinner /> : <DownloadIcon />}
-          Download
-        </Button>
-        <Button size="sm" disabled={!!busy} onClick={() => onCopy(node.current!)}>
-          {busy === `copy-${id}` ? <Spinner /> : <ImageIcon />}
-          Copy image
-        </Button>
+
+      {!slides.length && (
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>No images for {allTime ? 'all time' : name}</EmptyTitle>
+            <EmptyDescription>None of its requests used any tokens.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
+
+      <div className={cn('grid gap-x-5 gap-y-7', COLUMNS[size])}>
+        {slides.map((slide) => (
+          <section key={slide.id} aria-label={SLIDE_NAMES[slide.id]} className="min-w-0 space-y-1.5">
+            <ImageFrame
+              size={size}
+              ref={(node) => {
+                if (node) nodes.current.set(slide.id, node)
+                return () => void nodes.current.delete(slide.id)
+              }}
+            >
+              {slide.render(size)}
+            </ImageFrame>
+            <div className="-mx-2 flex">
+              <Button variant="ghost" size="sm" disabled={!!share.busy} onClick={() => share.copyImage(nodes.current.get(slide.id)!, file(slide.id), `copy-${slide.id}`)}>
+                {share.busy === `copy-${slide.id}` ? <Spinner /> : <ImageIcon />}
+                Copy image
+              </Button>
+              <Button variant="ghost" size="sm" disabled={!!share.busy} onClick={() => share.download(nodes.current.get(slide.id)!, file(slide.id), `download-${slide.id}`)}>
+                {share.busy === `download-${slide.id}` ? <Spinner /> : <DownloadIcon />}
+                Download
+              </Button>
+            </div>
+          </section>
+        ))}
       </div>
-    </section>
+
+      {playing && slides.length > 0 && <StoryPlayer slides={slides} size={size} name={name} onClose={() => setPlaying(false)} />}
+    </div>
   )
 }

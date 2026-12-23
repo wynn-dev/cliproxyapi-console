@@ -2,23 +2,17 @@ import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, XIcon } from 'l
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
-import { H, W } from '@/lib/wrapped'
-import { SlideCanvas } from './canvas'
+import { SIZES, type Size, type WrappedLook } from './looks/types'
 
 /** How long each slide stays up before the next. */
 const SLIDE_MS = 6000
 
-export interface StorySlide {
-  id: string
-  accent: string
-  content: React.ReactNode
-}
-
 /**
- * The slides one at a time, full screen, like a story: they advance on their own, a tap on the left
+ * The images one at a time, full screen, like a story: they advance on their own, a tap on the left
  * goes back and anywhere else forward. Arrows step, space pauses, Escape closes.
  */
-export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; month: string; onClose: () => void }) {
+export function StoryPlayer({ slides, size, name, onClose }: { slides: ReturnType<WrappedLook['slides']>; size: Size; name: string; onClose: () => void }) {
+  const { w, h } = SIZES[size]
   const [current, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
   const [scale, setScale] = useState(1)
@@ -37,11 +31,11 @@ export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; 
   }, [])
 
   useLayoutEffect(() => {
-    const fit = () => setScale(Math.min((window.innerWidth * 0.94) / W, (window.innerHeight - 140) / H))
+    const fit = () => setScale(Math.min((window.innerWidth - 24) / w, (window.innerHeight - 116) / h))
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [])
+  }, [w, h])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -68,7 +62,7 @@ export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; 
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={`${month} wrapped`}
+      aria-label={`${name} wrapped`}
       className="fixed inset-0 z-50 outline-none"
       onKeyDown={(e) => {
         // Tab stays among the player's own controls.
@@ -80,8 +74,8 @@ export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; 
         e.preventDefault()
       }}
     >
-      <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/90 p-4">
-        <div className="flex w-full gap-1.5" style={{ maxWidth: W * scale }}>
+      <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black p-3">
+        <div className="flex w-full gap-1.5" style={{ maxWidth: w * scale }}>
           {slides.map((s, i) => (
             <button key={s.id} type="button" aria-label={`Slide ${i + 1}`} className="h-1 flex-1 overflow-hidden rounded-full bg-white/25" onClick={() => setIndex(i)}>
               <div
@@ -100,11 +94,10 @@ export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; 
           ))}
         </div>
 
-        <div className="relative overflow-hidden rounded-2xl shadow-2xl" style={{ width: W * scale, height: H * scale }}>
-          <div key={slide.id} className="animate-in duration-500 fade-in zoom-in-95" style={{ width: W, height: H, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-            <SlideCanvas accent={slide.accent} month={month}>
-              {slide.content}
-            </SlideCanvas>
+        {/* Whole pixels, a hair inside the image: a fractional edge would show a line of the image's ground. */}
+        <div className="relative shrink-0 overflow-hidden rounded-md" style={{ width: Math.floor(w * scale), height: Math.floor(h * scale) }}>
+          <div key={slide.id} className="animate-in duration-300 fade-in">
+            <div style={{ width: w, height: h, transform: `scale(${scale})`, transformOrigin: 'top left' }}>{slide.render(size)}</div>
           </div>
           {/* Tap zones: the left third goes back, the rest forward. */}
           <button type="button" aria-label="Previous slide" className="absolute inset-y-0 left-0 w-1/3 cursor-w-resize" onClick={prev} />

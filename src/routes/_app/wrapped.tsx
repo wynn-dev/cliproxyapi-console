@@ -251,6 +251,8 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
           </div>
         </div>
         <div className="flex flex-wrap items-start gap-x-8 gap-y-4">
+          <PlanPriceField planPrice={s.planPrice} onChange={changed(setPrice)} />
+          {/* Last, so its note has the room beside it. */}
           {!github.username.isPending && (
             <GitHubField
               username={github.name}
@@ -260,7 +262,6 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
               onChange={share.reset}
             />
           )}
-          <PlanPriceField planPrice={s.planPrice} onChange={changed(setPrice)} />
         </div>
         <ShareLink link={share.link} />
       </div>

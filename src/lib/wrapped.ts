@@ -1,34 +1,9 @@
 import type { ShareSummary } from './types'
 
 /**
- * What the wrapped slides show beyond the summary itself, worked out in the browser from the hourly
+ * What the wrapped images show beyond the summary itself, worked out in the browser from the hourly
  * series, so days, weekdays and hours are the viewer's own (DST included).
  */
-
-/** Every slide is one 16:9 image, the size X shows uncropped in the timeline. */
-export const W = 1200
-export const H = 675
-
-/** Where the console lives, for the slide footer. */
-export const REPO = 'github.com/wynn-dev/cliproxyapi-console'
-
-/** Each slide's accent, fixed by slide so it doesn't change when a slide before it comes or goes. */
-const ACCENTS: Record<string, string> = {
-  summary: 'var(--chart-1)',
-  versus: 'var(--chart-2)',
-  value: 'var(--chart-3)',
-  models: 'var(--chart-7)',
-  stack: 'var(--chart-5)',
-  cache: 'var(--chart-4)',
-  'busiest-day': 'var(--chart-2)',
-  rhythm: 'var(--chart-1)',
-  calendar: 'var(--chart-2)',
-  conversations: 'var(--chart-3)',
-  numbers: 'var(--chart-7)',
-  accounts: 'var(--chart-5)',
-  awards: 'var(--chart-4)',
-}
-export const accentFor = (id: string) => ACCENTS[id] ?? 'var(--chart-1)'
 
 export type Personality = 'early-bird' | 'daytime' | 'evening' | 'night-owl'
 
@@ -53,12 +28,6 @@ export interface Streak {
   /** 0-based days of the wrapped. */
   start: number
   end: number
-}
-
-export interface Award {
-  id: string
-  title: string
-  line: string
 }
 
 /** What a wrapped covers: `days` calendar days from the local midnight `from`, a month or all time. */
@@ -145,27 +114,3 @@ export function deriveWrapped(s: ShareSummary, { from, days, allTime = false }: 
 }
 
 export type Wrapped = ReturnType<typeof deriveWrapped>
-
-const pct = (n: number) => `${Math.round(n * 100)}%`
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
-
-/** Up to four awards the month (or all time) earned, the most striking first (four fit the slide). */
-export function awards(s: ShareSummary, w: Wrapped): Award[] {
-  const out: Award[] = []
-  const add = (ok: boolean | null | undefined, a: Award) => ok && out.push(a)
-  const topShare = s.topModel && s.tokens ? s.topModel.tokens / s.tokens : 0
-  // All time measures the value against every month of the plan it spans, not one.
-  const planCost = s.planPrice && s.planPrice * w.months
-  add(s.tokens >= 1e9, { id: 'billion', title: 'Token billionaire', line: `${compact.format(s.tokens)} tokens ${w.allTime ? 'all time' : 'in one month'}` })
-  add(s.tokens >= 1e8 && s.tokens < 1e9, { id: 'hundred-million', title: w.allTime ? 'Nine-figure club' : 'Nine-figure month', line: `${compact.format(s.tokens)} tokens and counting` })
-  const times = Math.floor(s.value / (planCost || 1))
-  add(!!planCost && times >= 5, { id: 'value', title: 'Value hunter', line: `${times}× ${w.allTime ? 'what the plan cost' : 'the plan price'} in API value` })
-  add(s.cacheHitRate != null && s.cacheHitRate >= 0.85, { id: 'cache', title: 'Cache wizard', line: `${pct(s.cacheHitRate ?? 0)} of input read from cache` })
-  add(w.streak.days >= 7, { id: 'streak', title: 'Iron streak', line: `${w.streak.days} days in a row` })
-  add(w.personality.share > 0, { id: w.personality.id, title: DAY_PARTS[w.personality.id].title, line: DAY_PARTS[w.personality.id].when })
-  add((s.sessions.longest?.requests ?? 0) >= 200, { id: 'marathon', title: 'Marathoner', line: `${s.sessions.longest?.requests} requests in one conversation` })
-  add(w.weekendShare >= 0.35, { id: 'weekend', title: 'Weekend warrior', line: `${pct(w.weekendShare)} of tokens on weekends` })
-  add(topShare >= 0.7, { id: 'loyal', title: 'Model loyalist', line: `${pct(topShare)} on ${s.topModel?.model}` })
-  add(topShare < 0.7 && s.topModels.length >= 4, { id: 'explorer', title: 'Model explorer', line: `${s.topModels.length}+ models in the mix` })
-  return out.slice(0, 4)
-}

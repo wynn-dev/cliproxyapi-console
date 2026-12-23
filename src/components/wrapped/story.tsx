@@ -2,14 +2,15 @@ import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, XIcon } from 'l
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
-import { FORMATS, Poster, type Format } from './poster'
+import { H, W } from '@/lib/wrapped'
+import { SlideCanvas } from './canvas'
 
 /** How long each slide stays up before the next. */
 const SLIDE_MS = 6000
 
 export interface StorySlide {
   id: string
-  tone: 'color' | 'black' | 'white'
+  accent: string
   content: React.ReactNode
 }
 
@@ -17,12 +18,11 @@ export interface StorySlide {
  * The slides one at a time, full screen, like a story: they advance on their own, a tap on the left
  * goes back and anywhere else forward. Arrows step, space pauses, Escape closes.
  */
-export function StoryPlayer({ slides, format, onClose }: { slides: StorySlide[]; format: Format; onClose: () => void }) {
+export function StoryPlayer({ slides, month, onClose }: { slides: StorySlide[]; month: string; onClose: () => void }) {
   const [current, setIndex] = useState(0)
   const [paused, setPaused] = useState(false)
   const [scale, setScale] = useState(1)
   const root = useRef<HTMLDivElement>(null)
-  const { w: W, h: H } = FORMATS[format]
   const last = slides.length - 1
   // The slides can change while it plays (a refetch), so the position stays within them.
   const index = Math.min(current, last)
@@ -41,7 +41,7 @@ export function StoryPlayer({ slides, format, onClose }: { slides: StorySlide[];
     fit()
     window.addEventListener('resize', fit)
     return () => window.removeEventListener('resize', fit)
-  }, [W, H])
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -68,7 +68,7 @@ export function StoryPlayer({ slides, format, onClose }: { slides: StorySlide[];
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label="Wrapped"
+      aria-label={`${month} wrapped`}
       className="fixed inset-0 z-50 outline-none"
       onKeyDown={(e) => {
         // Tab stays among the player's own controls.
@@ -100,11 +100,11 @@ export function StoryPlayer({ slides, format, onClose }: { slides: StorySlide[];
           ))}
         </div>
 
-        <div className="relative overflow-hidden" style={{ width: W * scale, height: H * scale }}>
+        <div className="relative overflow-hidden rounded-2xl shadow-2xl" style={{ width: W * scale, height: H * scale }}>
           <div key={slide.id} className="animate-in duration-500 fade-in zoom-in-95" style={{ width: W, height: H, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-            <Poster format={format} tone={slide.tone}>
+            <SlideCanvas accent={slide.accent} month={month}>
               {slide.content}
-            </Poster>
+            </SlideCanvas>
           </div>
           {/* Tap zones: the left third goes back, the rest forward. */}
           <button type="button" aria-label="Previous slide" className="absolute inset-y-0 left-0 w-1/3 cursor-w-resize" onClick={prev} />

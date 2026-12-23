@@ -512,7 +512,7 @@ function Versus({ f, s, w, name, prev, prevName }: { f: Frame; s: ShareSummary; 
   const change = s.tokens / prev.tokens - 1
   const pct = Math.round(Math.abs(change) * 100)
   const figure = change >= 2 ? `${(change + 1).toFixed(1)} times` : `${pct}%`
-  const words = change >= 2 ? `the tokens of ${prevName}` : `${change < 0 ? 'fewer' : 'more'} tokens than in ${prevName}`
+  const words = change >= 2 ? `the tokens of ${prevName}` : pct === 0 ? `change in tokens from ${prevName}` : `${change < 0 ? 'fewer' : 'more'} tokens than in ${prevName}`
   const months = [
     { w: before, name: prevName, tokens: prev.tokens, level: level.slice(0, before.perDay.length) },
     { w, name: name.split(' ')[0], tokens: s.tokens, level: level.slice(before.perDay.length) },

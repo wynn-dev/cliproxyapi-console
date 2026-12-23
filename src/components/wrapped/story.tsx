@@ -94,7 +94,8 @@ export function StoryPlayer({ slides, size, name, onClose }: { slides: ReturnTyp
           ))}
         </div>
 
-        <div className="relative shrink-0 overflow-hidden rounded-md" style={{ width: w * scale, height: h * scale }}>
+        {/* Whole pixels, a hair inside the image: a fractional edge would show a line of the image's ground. */}
+        <div className="relative shrink-0 overflow-hidden rounded-md" style={{ width: Math.floor(w * scale), height: Math.floor(h * scale) }}>
           <div key={slide.id} className="animate-in duration-300 fade-in">
             <div style={{ width: w, height: h, transform: `scale(${scale})`, transformOrigin: 'top left' }}>{slide.render(size)}</div>
           </div>

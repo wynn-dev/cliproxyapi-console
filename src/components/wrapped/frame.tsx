@@ -11,7 +11,8 @@ export function ImageFrame({ ref, size, children }: { ref: React.Ref<HTMLDivElem
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
     const el = box.current!
-    const measure = () => setWidth(el.clientWidth)
+    // Rounded up, so the image always reaches the edges of its place.
+    const measure = () => setWidth(Math.ceil(el.getBoundingClientRect().width))
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(el)

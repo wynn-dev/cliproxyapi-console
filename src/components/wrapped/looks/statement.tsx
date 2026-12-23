@@ -773,7 +773,7 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
     s.planPrice != null
       ? w.months > 1
         ? `${w.months} months at ${fmtDollars(s.planPrice)} a month`
-        : `${fmtDollars(s.planPrice)} a month`
+        : 'a month'
       : null
 
   if (size !== 'wide') {

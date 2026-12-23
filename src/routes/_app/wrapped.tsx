@@ -13,8 +13,6 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { Switch } from '@/components/ui/switch'
 import { SlideCanvas } from '@/components/wrapped/canvas'
-import github from '@/components/wrapped/github-fixture.json'
-import { CoverPoster, GitHubPoster, ModelsPoster, RhythmPoster, sinceDay, type PosterPeriod } from '@/components/wrapped/posters'
 import {
   AccountsSlide,
   AwardsSlide,
@@ -32,7 +30,6 @@ import {
 } from '@/components/wrapped/slides'
 import { StoryPlayer } from '@/components/wrapped/story'
 import { consoleApi } from '@/lib/api'
-import { FORMATS, type FormatId } from '@/lib/poster'
 import { useCredentialLabels } from '@/lib/queries'
 import { accountNames } from '@/lib/share'
 import type { ShareSummary } from '@/lib/types'
@@ -145,7 +142,6 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
   const [showNames, setShowNames] = useState(false)
   const [price, setPrice] = useState<number | null>()
   const [playing, setPlaying] = useState(false)
-  const [size, setSize] = useState<FormatId>('wide')
   const share = useShareActions()
   const cover = useRef<HTMLDivElement>(null)
 
@@ -173,21 +169,6 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
   // Not from the query alone: a disabled query still hands back the month cached from viewing it.
   // All time has no month before it to compare with.
   const prev = !allTime && !inProgress && previous.data && previous.data.tokens > 0 ? previous.data : undefined
-
-  // Design branch: the new posters, above the slides they would replace. GitHub's days are a fixture.
-  const f = FORMATS[size]
-  const thisYear = String(new Date(now).getFullYear())
-  const period: PosterPeriod = { month: name.replace(` ${thisYear}`, ''), soFar: inProgress, since: allTime ? sinceDay(w) : undefined }
-  const todayDate = new Date(now).toLocaleDateString('sv')
-  const contributions = (github.days as [string, number, number][]).filter(([date]) => date <= todayDate).map(([date, level, count]) => ({ date, level, count }))
-  const posters = tokens
-    ? [
-        { id: 'cover', content: <CoverPoster f={f} s={s} w={w} period={period} /> },
-        { id: 'github', content: <GitHubPoster f={f} days={contributions} year={Number(todayDate.slice(0, 4))} /> },
-        size === 'wide' && { id: 'models-poster', content: <ModelsPoster f={f} s={s} period={period} /> },
-        size === 'wide' && { id: 'rhythm-poster', content: <RhythmPoster f={f} w={w} period={period} /> },
-      ].filter((p) => !!p)
-    : []
 
   const slides = (
     [
@@ -245,33 +226,6 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
         )}
       </div>
 
-      <div className="flex items-center gap-2">
-        <Label htmlFor="wrapped-size">Size</Label>
-        <Select value={size} onValueChange={(v) => setSize(v as FormatId)}>
-          <SelectTrigger id="wrapped-size" className="w-56">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="wide">Wide, 1200×675</SelectItem>
-            <SelectItem value="portrait">Portrait, 1080×1350</SelectItem>
-            <SelectItem value="story">Story, 1080×1920</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-      {posters.map((p) => (
-        <SlideFrame
-          key={p.id}
-          w={f.w}
-          h={f.h}
-          busy={share.busy}
-          id={p.id}
-          onCopy={(node) => share.copyImage(node, file(`${p.id}-${size}`), `copy-${p.id}`)}
-          onDownload={(node) => share.download(node, file(`${p.id}-${size}`), `download-${p.id}`)}
-        >
-          {p.content}
-        </SlideFrame>
-      ))}
-
       {slides.map((slide, i) => (
         <SlideFrame
           key={slide.id}
@@ -301,8 +255,6 @@ function SlideFrame({
   id,
   month,
   accent,
-  w = W,
-  h = H,
   busy,
   onCopy,
   onDownload,
@@ -310,11 +262,8 @@ function SlideFrame({
 }: {
   ref?: React.RefObject<HTMLDivElement | null>
   id: string
-  /** Set for the old slides; a poster is the whole image itself. */
-  month?: string
-  accent?: string
-  w?: number
-  h?: number
+  month: string
+  accent: string
   busy?: string
   onCopy: (node: HTMLElement) => void
   onDownload: (node: HTMLElement) => void
@@ -326,24 +275,18 @@ function SlideFrame({
   const [scale, setScale] = useState(1)
   useLayoutEffect(() => {
     const el = box.current!
-    const observer = new ResizeObserver(() => setScale(Math.min(1, el.clientWidth / w)))
+    const observer = new ResizeObserver(() => setScale(Math.min(1, el.clientWidth / W)))
     observer.observe(el)
     return () => observer.disconnect()
-  }, [w])
+  }, [])
 
   return (
     <section className="max-w-[1200px] space-y-2">
-      <div ref={box} className="overflow-hidden rounded-md border" style={{ height: h * scale }}>
-        <div style={{ width: w, height: h, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
-          {month && accent ? (
-            <SlideCanvas ref={node} accent={accent} month={month}>
-              {children}
-            </SlideCanvas>
-          ) : (
-            <div ref={node} style={{ width: w, height: h, background: '#fff' }}>
-              {children}
-            </div>
-          )}
+      <div ref={box} className="overflow-hidden rounded-md border" style={{ height: H * scale }}>
+        <div style={{ width: W, height: H, transform: `scale(${scale})`, transformOrigin: 'top left' }}>
+          <SlideCanvas ref={node} accent={accent} month={month}>
+            {children}
+          </SlideCanvas>
         </div>
       </div>
       <div className="flex justify-end gap-2">

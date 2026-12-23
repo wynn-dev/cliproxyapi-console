@@ -1,30 +1,37 @@
+import { SIZES, type Size } from './types.ts'
+
 /**
- * Geometry and colour for the wrapped posters: the person's days, hours and models drawn as whole
- * squares, as large as the shape allows. Every square sits flush with the image edge or clear of it by
- * the margin, never cut off, and neighbours are always one JOINT apart.
+ * Geometry and colour for the Grid look: the person's days, hours, models and amounts drawn as whole
+ * squares, as large as the shape allows, one JOINT apart and clear of every edge by the same margin.
  */
 
-export type FormatId = 'wide' | 'portrait' | 'story'
-
-export interface Format {
-  id: FormatId
+export interface Box {
+  x: number
+  y: number
   w: number
   h: number
-  /** Margin for text, and the least space between a picture and an edge it doesn't touch. */
-  m: number
-  /** Where text may start and must end; Instagram draws its own controls over the rest of a story. */
-  top: number
-  bottom: number
-  /** Font sizes: the figure, the words beside it, and labels on the picture. */
-  figure: number
+}
+
+export interface Frame {
+  size: Size
+  w: number
+  h: number
+  /** Where type and squares may go: inside the margin, and in a story clear of Instagram's own controls. */
+  area: Box
+  /** Font sizes: the words beside a figure, and labels on the picture. */
   words: number
   label: number
 }
 
-export const FORMATS: Record<FormatId, Format> = {
-  wide: { id: 'wide', w: 1200, h: 675, m: 40, top: 40, bottom: 635, figure: 96, words: 26, label: 24 },
-  portrait: { id: 'portrait', w: 1080, h: 1350, m: 56, top: 56, bottom: 1294, figure: 340, words: 44, label: 30 },
-  story: { id: 'story', w: 1080, h: 1920, m: 56, top: 262, bottom: 1580, figure: 148, words: 42, label: 30 },
+const frame = (size: Size, m: number, top: number, bottom: number, words: number, label: number): Frame => {
+  const { w, h } = SIZES[size]
+  return { size, w, h, area: { x: m, y: top, w: w - 2 * m, h: bottom - top }, words, label }
+}
+
+export const FRAMES: Record<Size, Frame> = {
+  wide: frame('wide', 40, 40, 635, 26, 24),
+  portrait: frame('portrait', 56, 56, 1294, 42, 30),
+  story: frame('story', 56, 262, 1580, 42, 30),
 }
 
 export const JOINT = 4
@@ -44,130 +51,71 @@ export function levels(values: number[]) {
   return values.map((n) => (n <= 0 ? 0 : n >= c ? 4 : n >= b ? 3 : n >= a ? 2 : 1))
 }
 
-export interface Square {
-  x: number
-  y: number
+/** Half pixels are whole ones in the 2× image, so every edge lands on one and stays crisp. */
+const snap = (n: number) => Math.round(n * 2) / 2
+
+/** The square in the cell at `x`, `y`, short of the joint after it. */
+export function cell(x: number, y: number, pitch: number): Box {
+  const [l, t] = [snap(x), snap(y)]
+  return { x: l, y: t, w: snap(x + pitch) - JOINT - l, h: snap(y + pitch) - JOINT - t }
+}
+
+/** The largest pitch at which `cols` by `rows` squares fit in `w` by `h`. */
+export const fit = (cols: number, rows: number, w: number, h: number) => Math.min((w + JOINT) / cols, (h + JOINT) / rows)
+
+/** How far `n` squares reach. */
+export const span = (n: number, pitch: number) => n * pitch - JOINT
+
+export interface Weeks {
+  pitch: number
   w: number
   h: number
-}
-
-export interface Layout {
-  /** A square and the joint after it. */
-  pitch: number
-  x: number
-  y: number
-  squares: Square[]
+  /** Squares from the top left corner of the block. */
+  squares: Box[]
   /** The top and first day of each stacked row of weeks. */
   bands: { y: number; first: number }[]
-  /** Weeks as rows, like a calendar page. */
-  turned: boolean
-}
-
-/** Half pixels are whole ones in the 2× image, so every edge lands on one and stays crisp. */
-export const snap = (n: number) => Math.round(n * 2) / 2
-
-/** `pitch`, or less: `n` squares either fill `size` exactly or leave at least the margin, never a sliver. */
-const clear = (pitch: number, n: number, size: number, m: number, inset = false) => {
-  const flush = (size + JOINT) / n
-  if (pitch >= flush && !inset) return flush
-  const aligned = (size + JOINT - m) / n
-  // A hair short of the margin looks like a mistake, so it takes the last pixels from the space by the text.
-  return pitch > aligned * 0.985 ? aligned : pitch
 }
 
 /**
- * Days as squares by week, against the right and bottom edges, as large as they get around the text
- * in the top left corner. Tries weeks as columns, in one row or stacked in several, and weeks as rows
- * like a calendar page.
+ * Days as columns of weeks, as on GitHub, stacked in as many rows as makes the squares largest. Each
+ * row has `gap` above it for its month names. Height left over goes between the rows.
  */
-export function layoutDays({
-  days,
-  offset,
-  format: f,
-  text,
-  gap = 0,
-  columnsOnly = false,
-}: {
-  days: number
-  /** Weekday of the first day, 0 for the first of the week. */
-  offset: number
-  format: Format
-  /** Right and bottom edge of the text. */
-  text: { w: number; h: number }
-  /** Space above each row of weeks for its month names, which then start clear of the left edge. */
-  gap?: number
-  /** Weeks as columns, as on GitHub. */
-  columnsOnly?: boolean
-}): Layout {
+export function layoutWeeks({ days, offset, w, h, gap }: { days: number; /** Weekday of the first day, 0 for the first of the week. */ offset: number; w: number; h: number; gap: number }): Weeks {
   const weeks = Math.ceil((days + offset) / 7)
-  const options: { bands: number; cols: number; rows: number; turned: boolean }[] = [1, 2, 3, 4].map((bands) => ({ bands, cols: Math.ceil(weeks / bands), rows: 7, turned: false }))
-  if (!columnsOnly) options.push({ bands: 1, cols: 7, rows: weeks, turned: true })
-  const sized = options.map((o) => {
-    const extra = o.turned ? 0 : o.bands * gap
-    const high = o.bands * o.rows
-    const below = clear((f.h - text.h - extra + JOINT) / high, o.cols, f.w, f.m, gap > 0 && !o.turned)
-    const beside = clear((f.w - text.w + JOINT) / o.cols, high, f.h - extra, f.m)
-    return { ...o, pitch: Math.max(below, beside) }
-  })
-  const best = sized.reduce((a, b) => (b.pitch > a.pitch ? b : a))
-  const { pitch, cols, rows, bands, turned } = best
-  const x = f.w + JOINT - cols * pitch
-  const step = rows * pitch + gap
-  const y = f.h + JOINT - rows * pitch - (bands - 1) * step
-  const square = (left: number, top: number): Square => {
-    const [l, t] = [snap(left), snap(top)]
-    return { x: l, y: t, w: snap(left + pitch) - JOINT - l, h: snap(top + pitch) - JOINT - t }
-  }
+  const { pitch, bands, cols } = Array.from({ length: 8 }, (_, i) => {
+    const cols = Math.ceil(weeks / (i + 1))
+    return { bands: i + 1, cols, pitch: fit(cols, 7 * (i + 1), w, h - (i + 1) * gap) }
+  }).reduce((a, b) => (b.pitch > a.pitch ? b : a))
+  const spare = bands > 1 ? Math.min(gap * 1.5, (h - bands * (gap + 7 * pitch) + JOINT) / (bands - 1)) : 0
+  const step = 7 * pitch + gap + spare
   return {
     pitch,
-    x,
-    y,
-    turned,
+    w: span(cols, pitch),
+    h: (bands - 1) * step + gap + span(7, pitch),
     squares: Array.from({ length: days }, (_, i) => {
-      const day = (i + offset) % 7
       const week = Math.floor((i + offset) / 7)
-      return turned
-        ? square(x + day * pitch, y + week * pitch)
-        : square(x + (week % cols) * pitch, y + Math.floor(week / cols) * step + day * pitch)
+      return cell((week % cols) * pitch, gap + Math.floor(week / cols) * step + ((i + offset) % 7) * pitch, pitch)
     }),
-    bands: Array.from({ length: bands }, (_, b) => ({ y: y + b * step, first: Math.max(0, b * cols * 7 - offset) })),
+    bands: Array.from({ length: bands }, (_, b) => ({ y: gap + b * step, first: Math.max(0, b * cols * 7 - offset) })),
   }
 }
 
-/** `total` whole squares shared out by value, largest remainders first, so they always add up. */
-export function shareOut(values: number[], total: number) {
-  const sum = values.reduce((a, b) => a + b, 0) || 1
-  const exact = values.map((v) => (v / sum) * total)
-  const out = exact.map(Math.floor)
-  const left = total - out.reduce((a, b) => a + b, 0)
-  exact
-    .map((e, i) => ({ i, rest: e - out[i] }))
-    .sort((a, b) => b.rest - a.rest)
-    .slice(0, left)
-    .forEach(({ i }) => out[i]++)
-  return out
+/** `n` squares read row by row, about as large as they get, and filling the room's `along` side where that costs little and leaves no lone square or two at the end. */
+export function layoutCount(n: number, w: number, h: number, along: 'w' | 'h') {
+  const tries = Array.from({ length: n }, (_, i) => {
+    const [cols, rows] = [i + 1, Math.ceil(n / (i + 1))]
+    const pitch = fit(cols, rows, w, h)
+    return { cols, rows, pitch, w: span(cols, pitch), h: span(rows, pitch) }
+  })
+  const largest = Math.max(...tries.map((t) => t.pitch))
+  const near = tries.filter((t) => t.pitch >= largest * 0.88)
+  const even = near.filter((t) => n - (t.rows - 1) * t.cols >= t.cols / 3)
+  return (even.length ? even : near).reduce((a, b) => (b[along] > a[along] + 1 || (b[along] > a[along] - 1 && b.pitch > a.pitch) ? b : a))
 }
 
-/**
- * Squares read row by row, every other row backwards, so a run of them never breaks at the end of a
- * row. The column of square `k`.
- */
-export const snakeCol = (k: number, cols: number) => (Math.floor(k / cols) % 2 ? cols - 1 - (k % cols) : k % cols)
-
-/** The largest whole block among squares `from` to `to` of the snake, as columns and rows. */
-export function largestBlock(from: number, to: number, cols: number) {
-  let best = { col: 0, row: 0, cols: 0, rows: 0 }
-  const last = Math.floor((to - 1) / cols)
-  for (let a = Math.floor(from / cols); a <= last; a++) {
-    let [l, r] = [0, cols]
-    for (let b = a; b <= last; b++) {
-      const ends = [snakeCol(Math.max(from, b * cols), cols), snakeCol(Math.min(to, (b + 1) * cols) - 1, cols)]
-      l = Math.max(l, Math.min(...ends))
-      r = Math.min(r, Math.max(...ends) + 1)
-      if (r > l && (r - l) * (b - a + 1) > best.cols * best.rows) best = { col: l, row: a, cols: r - l, rows: b - a + 1 }
-    }
-  }
-  return best
+/** A round amount for one square to stand for, so `total` takes at most 60 of them. `least` is the smallest amount there is. */
+export function unitFor(total: number, least: number) {
+  for (let ten = least; ; ten *= 10) for (const n of [1, 2, 5]) if (total / (n * ten) <= 60) return n * ten
 }
 
 const WORDS: Record<string, string> = { gpt: 'GPT', claude: 'Claude', gemini: 'Gemini', glm: 'GLM', xhigh: 'xHigh' }
@@ -184,10 +132,12 @@ export function modelTitle(id: string) {
   return name.replace(/^GPT (?=\d)/, 'GPT-')
 }
 
+/** Everything after the named models. */
+export const REST = '#B9B4AA'
 const FAMILIES: [RegExp, string[]][] = [
   [/claude/, ['#FF3D0A', '#FFC61A', '#FF9CC2', '#7A0C2E', '#FF8A00']],
-  [/gpt|codex|^o\d/, ['#141414', '#6B6B6B', '#A8A49C', '#6B6B6B', '#A8A49C']],
-  [/gemini/, ['#2459FF', '#8FB6FF', '#0B2A8C', '#8FB6FF', '#0B2A8C']],
+  [/gpt|codex|^o\d/, ['#141414', '#6B6B6B', '#3D3D3D', '#8A8A8A', '#555555']],
+  [/gemini/, ['#2459FF', '#8FB6FF', '#0B2A8C', '#5C8BFF', '#14389E']],
 ]
 const OTHERS = ['#0C8F42', '#8BE69B', '#06401F', '#0C8F42', '#8BE69B']
 
@@ -201,6 +151,10 @@ export function modelColors(ids: string[]) {
     return shades[n % shades.length]
   })
 }
+
+/** Amounts of money, and conversations: one colour each, theirs alone. */
+export const VALUE = '#2459FF'
+export const TALK = '#7B3FF2'
 
 /** Black or white, whichever reads better on `hex`. */
 export function inkOn(hex: string) {
@@ -216,4 +170,4 @@ export function inkOn(hex: string) {
 export const textWidth = (text: string, size: number) => text.length * size * 0.54
 
 /** The same for a figure like "987.6M", set tight in semibold. */
-export const figureWidth = (text: string, size: number) => [...text].reduce((a, c) => a + (/[.,]/.test(c) ? 0.26 : c === 'M' ? 0.88 : /\d/.test(c) ? 0.61 : 0.66), 0) * size
+export const figureWidth = (text: string, size: number) => [...text].reduce((a, c) => a + (/[.,]/.test(c) ? 0.26 : c === 'M' ? 0.88 : c === '%' ? 0.86 : c === ' ' ? 0.24 : c === '1' ? 0.42 : /\d/.test(c) ? 0.61 : 0.66), 0) * size

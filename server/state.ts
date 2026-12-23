@@ -27,6 +27,8 @@ export interface ConsoleState {
   shownGauges?: string[]
   /** What the user pays for their plans, USD per month, for the share card. */
   planPrice?: number
+  /** Public GitHub profile whose contributions appear in Wrapped. */
+  githubUsername?: string
   /** Claude accounts with Mythos access, by credential file name (mythos.ts). Every other Claude account has the Mythos models excluded. */
   mythos?: string[]
   /** Upstream API keys the console tracks, by keyId (a hash, so the keys stay in config.yaml only). */

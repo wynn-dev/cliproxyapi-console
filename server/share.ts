@@ -4,6 +4,7 @@ import path from 'node:path'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { paths } from './env.ts'
+import { githubContributions, isGitHubUsername } from './github.ts'
 import { readState, updateState } from './state.ts'
 import { conversations, db, usageReady, usageSummary, withUsageRows } from './usage.ts'
 
@@ -144,6 +145,27 @@ share.put('/plan-price', async (c) => {
   }
   updateState({ planPrice: planPrice === null ? undefined : Math.round(planPrice * 100) / 100 })
   return c.json({ planPrice: readState().planPrice ?? null })
+})
+
+share.get('/github-username', (c) => c.json({ githubUsername: readState().githubUsername ?? null }))
+
+share.put('/github-username', async (c) => {
+  const body = await c.req.json<{ githubUsername?: unknown }>().catch(() => null)
+  const username = body?.githubUsername
+  if (username !== null && !isGitHubUsername(username)) {
+    return c.json({ error: 'Enter a GitHub username of up to 39 letters or numbers separated by single hyphens, or null to clear it' }, 400)
+  }
+  updateState({ githubUsername: username ?? undefined })
+  return c.json({ githubUsername: username })
+})
+
+share.get('/github', async (c) => {
+  const username = readState().githubUsername
+  if (!isGitHubUsername(username)) return c.json({ error: 'No GitHub username saved' }, 400)
+  const { from, to } = c.req.query()
+  const result = await githubContributions(username, from, to)
+  if ('error' in result) return c.json({ error: result.error }, result.status)
+  return c.json(result)
 })
 
 share.post(

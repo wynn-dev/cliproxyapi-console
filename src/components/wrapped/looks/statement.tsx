@@ -1,5 +1,5 @@
 import { fmtCompact, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
-import { modelTotals } from './models'
+import { hasValue, modelTotals } from './models'
 import {
   buildFullYearWeeks,
   buildModelRows,
@@ -120,7 +120,9 @@ function CoverSlide({ data, size }: { data: LookData; size: Size }) {
   const { s, w, period } = data
   const periodTitle = formatStatementPeriod(w, period)
   const tokenText = fmtCompact(s.tokens)
-  const valueText = fmtUsd(s.value)
+  // Without a price for any of the tokens, what came back takes the place of what it was worth.
+  const priced = hasValue(s)
+  const valueText = priced ? fmtUsd(s.value) : fmtCompact(s.output)
   const top = modelTotals(s)[0]
   const topName = top?.name
   const topShare = top && s.tokens ? fmtShare(top.tokens, s.tokens) : null
@@ -156,7 +158,7 @@ function CoverSlide({ data, size }: { data: LookData; size: Size }) {
             {valueText}
           </div>
           <div className="mt-[18px] text-[32px] leading-none" style={{ color: INK.muted }}>
-            at public API prices
+            {priced ? 'at public API prices' : 'output tokens'}
           </div>
         </div>
 
@@ -263,7 +265,7 @@ function CoverSlide({ data, size }: { data: LookData; size: Size }) {
               {valueText}
             </div>
             <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
-              at API prices
+              {priced ? 'at API prices' : 'output tokens'}
             </div>
           </div>
 
@@ -1245,17 +1247,15 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
  * -----------------------------------------------------------------------------------------------*/
 
 function VersusSlide({ data, size }: { data: LookData; size: Size }) {
-  const { s, prev, prevName, period } = data
-  if (!prev || prev.tokens <= 0) return null
-
-  const currentShort = period.name.split(' ')[0]
-  const priorShort = prevName ?? 'Previous'
+  if (!data.versus) return null
+  const { title, before, now } = data.versus
+  const [s, prev, currentShort, priorShort] = [now.s, before.s, now.name, before.name]
   const deltaText = fmtDeltaPct(s.tokens, prev.tokens)
   const deltaLabel = deltaText === '0%' ? 'change in tokens' : 'tokens'
 
   const rows: { label: string; before: string; now: string; delta: string }[] = [
     { label: 'Tokens', before: fmtCompact(prev.tokens), now: fmtCompact(s.tokens), delta: fmtDeltaPct(s.tokens, prev.tokens) },
-    { label: 'API value', before: fmtUsd(prev.value), now: fmtUsd(s.value), delta: fmtDeltaPct(s.value, prev.value) },
+    ...(hasValue(prev) && hasValue(s) ? [{ label: 'API value', before: fmtUsd(prev.value), now: fmtUsd(s.value), delta: fmtDeltaPct(s.value, prev.value) }] : []),
     { label: 'Requests', before: fmtCompact(prev.requests), now: fmtCompact(s.requests), delta: fmtDeltaPct(s.requests, prev.requests) },
   ]
   if (s.cacheHitRate != null && prev.cacheHitRate != null) {
@@ -1273,7 +1273,7 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
 
   if (size !== 'wide') {
     const isStory = size === 'story'
-    const heroSize = deltaText.length >= 6 ? 184 : isStory ? 248 : 236
+    const heroSize = deltaText.length >= 6 ? heroFontSize(deltaText, size, 184) : isStory ? 248 : 236
     const detailRows = rows.slice(1)
     const maxValLen = Math.max(...detailRows.map((r) => Math.max(r.before.length, r.now.length)))
     const colFont = maxValLen >= 10 ? 34 : maxValLen >= 9 ? 38 : 44
@@ -1281,7 +1281,7 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
     return (
       <div className="flex h-full flex-col justify-between">
         <div>
-          <TallMasthead title={`Compared with ${priorShort}`} right={period.name} />
+          <TallMasthead title={`Compared with ${priorShort}`} right={title} />
           <div style={{ marginTop: isStory ? 60 : 48 }}>
             <div
               className="whitespace-nowrap font-semibold leading-[0.86] tracking-[-0.015em]"
@@ -1367,14 +1367,14 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
 
   // Wide (1200×675): Dominant +21% figure, two proportional token bars, and two concise lines (API value, Requests).
   const wideLines = rows.slice(1, 3)
-  const heroSize = deltaText.length >= 6 ? 132 : 162
+  const heroSize = deltaText.length >= 6 ? heroFontSize(deltaText, 'wide', 132) : 162
   const maxValLen = Math.max(...wideLines.map((r) => Math.max(r.before.length, r.now.length)))
   const lineFont = maxValLen >= 10 ? 28 : 34
 
   return (
     <div className="grid h-full grid-cols-[256px_1fr] gap-x-[48px]">
       <div className="flex min-w-0 flex-col justify-between">
-        <WideGutterTitle title={`Compared with ${priorShort}`} subtitle={period.name} />
+        <WideGutterTitle title={`Compared with ${priorShort}`} subtitle={title} />
       </div>
 
       <div className="flex min-w-0 flex-col justify-between">
@@ -1672,7 +1672,7 @@ export const statement: WrappedLook = {
       add('rhythm', (size) => <RhythmSlide data={data} size={size} />)
     }
 
-    if (data.prev && data.prev.tokens > 0) {
+    if (data.versus) {
       add('versus', (size) => <VersusSlide data={data} size={size} />)
     }
 

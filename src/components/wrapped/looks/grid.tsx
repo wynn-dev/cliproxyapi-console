@@ -1,7 +1,7 @@
 import { Fragment } from 'react'
 import { fmtCompact, fmtNumber, fmtPercent } from '@/lib/format'
 import type { ShareSummary } from '@/lib/types'
-import { dayDate, dayIndex, deriveWrapped, type Wrapped } from '@/lib/wrapped'
+import { dayDate, dayIndex, deriveWrapped, monthDays, type Wrapped } from '@/lib/wrapped'
 import {
   FRAMES,
   GITHUB,
@@ -23,6 +23,7 @@ import {
   span,
   textWidth,
   unitFor,
+  sharedScale,
   type Box,
   type Frame,
   type Weeks,
@@ -378,7 +379,7 @@ function Models({ f, data }: { f: Frame; data: LookData }) {
             // By the percentage beside it, so no sliver of a square shows for the rest of a percent.
             const tenths = Math.max(1, Math.round(r.share * 100)) / 10
             const q = cell(x + (k % 10) * pitch, top + i * (block + between) + above + Math.floor(k / 10) * pitch, pitch)
-            const full = Math.round(Math.min(1, Math.max(0, tenths - (k % 10))) * q.w * 2) / 2
+            const full = Math.round(Math.min(1, Math.max(0, tenths - (k % 10))) * q.w)
             return [
               { ...q, fill: TOKENS[0] },
               { ...q, w: full, fill: r.color },
@@ -503,22 +504,19 @@ function Rhythm({ f, data }: { f: Frame; data: LookData }) {
   )
 }
 
-/** This month and the one before as two calendar pages, coloured on one scale. */
-function Versus({ f, s, w, name, prev, prevName }: { f: Frame; s: ShareSummary; w: Wrapped; name: string; prev: ShareSummary; prevName: string }) {
+/** A month and the one before as two calendar pages, coloured on one scale. Of a month so far both show the same days. */
+function Versus({ f, versus: { before, now } }: { f: Frame; versus: NonNullable<LookData['versus']> }) {
   const a = f.area
   const wide = f.size === 'wide'
-  const before = deriveWrapped(prev, { from: prev.from, days: dayIndex(prev.from, prev.to) })
-  const level = levels([...before.perDay, ...w.perDay])
-  const change = s.tokens / prev.tokens - 1
+  const pages = [before, now].map((m) => ({ ...m, tokens: m.s.tokens, w: deriveWrapped(m.s, { from: m.s.from, days: monthDays(m.s.from) }) }))
+  const level = levels(pages.flatMap((m) => m.w.perDay))
+  const change = now.s.tokens / before.s.tokens - 1
   const pct = Math.round(Math.abs(change) * 100)
-  const figure = change >= 2 ? `${(change + 1).toFixed(1)} times` : `${pct}%`
-  const words = change >= 2 ? `the tokens of ${prevName}` : pct === 0 ? `change in tokens from ${prevName}` : `${change < 0 ? 'fewer' : 'more'} tokens than in ${prevName}`
-  const months = [
-    { w: before, name: prevName, tokens: prev.tokens, level: level.slice(0, before.perDay.length) },
-    { w, name: name.split(' ')[0], tokens: s.tokens, level: level.slice(before.perDay.length) },
-  ]
+  const figure = change >= 2 ? `${change >= 9 ? fmtCompact(Math.round(change + 1)) : (change + 1).toFixed(1)} times` : `${pct}%`
+  const words = change >= 2 ? `the tokens of ${before.name}` : pct === 0 ? `change in tokens from ${before.name}` : `${change < 0 ? 'fewer' : 'more'} tokens than ${before.when}`
+  const months = pages.map((m, i) => ({ ...m, level: i ? level.slice(pages[0].w.perDay.length) : level.slice(0, m.w.perDay.length) }))
   const rows = Math.max(...months.map((m) => weekRows(m.w)))
-  const big = wide ? 60 : f.size === 'story' ? 200 : 150
+  const big = wide ? 60 : Math.min(f.size === 'story' ? 200 : 150, a.w / figureWidth(figure, 1))
   const base = a.y + big * CAP
   const last = wide ? base : base + f.words * 1.65
   const under = last + (wide ? 38 : f.words * 1.7)
@@ -534,7 +532,7 @@ function Versus({ f, s, w, name, prev, prevName }: { f: Frame; s: ShareSummary; 
       {months.map((m, i) => {
         const x = wide ? a.x + i * (a.w - span(7, pitch)) : a.x + a.w - span(7, pitch)
         const y = top + (wide ? label : i * (rows * pitch + between))
-        const { squares, dates } = calendar(m.w, x, y, pitch, m.level)
+        const { squares, dates } = calendar(m.w, x, y, pitch, m.level, m.days)
         const tokens = fmtCompact(m.tokens)
         const room = a.w - span(7, pitch) - 24
         const size = Math.min(124, room / figureWidth(tokens, 1))
@@ -543,13 +541,13 @@ function Versus({ f, s, w, name, prev, prevName }: { f: Frame; s: ShareSummary; 
             <Squares f={f} squares={squares} />
             {dates}
             {wide ? (
-              <Text x={x} base={y - 14} size={f.words}>{`${tokens} in ${m.name}`}</Text>
+              <Text x={x} base={y - 14} size={f.words}>{`${tokens} ${m.when}`}</Text>
             ) : (
               <>
                 <Text figure x={a.x} base={y + size * CAP} size={size}>
                   {tokens}
                 </Text>
-                <Text x={a.x} base={y + size * CAP + f.words * 1.4} size={f.words}>{`in ${m.name}`}</Text>
+                <Text x={a.x} base={y + size * CAP + f.words * 1.4} size={f.words}>{m.when}</Text>
               </>
             )}
           </Fragment>
@@ -572,14 +570,21 @@ function Conversations({ f, data }: { f: Frame; data: LookData }) {
   const n = Math.max(1, Math.round(most / unit))
   const small = wide ? f.label : f.label + 4
   const head = small * CAP + 14
-  const under = wide || count === 1 ? 0 : small * 4.6
-  const grid = layoutCount(n, room.w, room.h - head - under, wide ? 'h' : 'w')
-  const at = place(f, room, grid.w, grid.h + head + under)
-  const [x, y] = [wide ? at.x : f.area.x, at.y]
-  const one = grid.pitch - JOINT
-  const side = Math.max(6, Math.round(one * Math.sqrt(Math.min(1, average / unit))))
   const bottom = f.area.y + f.area.h
-  const averageBase = wide ? last + small * 3 : y + head + grid.h + small * 2.1
+  const alone = count === 1
+  // The average is one square of its own, on the same scale: where it needs more room, everything gets smaller.
+  const ratio = alone ? 0 : Math.sqrt(average / unit)
+  const under = wide ? 0 : alone ? (unit > 1 ? small * 2.4 : 0) : small * 4.6
+  const largest = layoutCount(n, room.w, room.h - head - under, wide ? 'h' : 'w')
+  const gap = small * 2.1 + 14
+  const averageTop = last + small * 3 + 14
+  const grid = alone
+    ? largest
+    : sharedScale(largest, ratio, wide ? { side: Math.min(room.x - 44 - f.area.x, bottom - (unit > 1 ? small * 2 : 0) - averageTop) } : { stack: room.h - head - gap })
+  const side = Math.max(6, Math.floor(ratio * (grid.pitch - JOINT)))
+  const at = place(f, room, grid.w, grid.h + head + Math.max(under, wide || alone ? 0 : gap + side))
+  const [x, y] = [wide ? at.x : f.area.x, at.y]
+  const averageBase = wide ? averageTop - 14 : y + head + grid.h + small * 2.1
   return (
     <Image f={f}>
       <Squares f={f} squares={Array.from({ length: n }, (_, i) => ({ ...cell(x + (i % grid.cols) * grid.pitch, y + head + Math.floor(i / grid.cols) * grid.pitch, grid.pitch), fill: TALK }))} />
@@ -588,7 +593,7 @@ function Conversations({ f, data }: { f: Frame; data: LookData }) {
       {count > 1 && (
         <>
           <Text x={f.area.x} base={averageBase} size={small}>{`The average: ${many(average)}`}</Text>
-          <div className="absolute" style={{ left: f.area.x, top: Math.round(averageBase + 14), width: side, height: side, background: TALK }} />
+          <div className="absolute" style={{ left: f.area.x, top: Math.floor(averageBase + 14), width: side, height: side, background: TALK }} />
         </>
       )}
       {unit > 1 &&
@@ -605,14 +610,14 @@ export const grid: WrappedLook = {
   id: 'grid',
   name: 'Grid',
   slides(data) {
-    const { s, w, period, prev, prevName, github } = data
+    const { s, versus, github } = data
     const slides: [SlideId, unknown, (f: Frame) => React.ReactNode][] = [
       ['cover', s.tokens > 0, (f) => <Cover f={f} data={data} />],
       ['models', s.tokens > 0 && s.topModels.length > 0, (f) => <Models f={f} data={data} />],
       ['github', github?.days.length, (f) => <GitHub f={f} github={github!} />],
       ['value', s.value >= 0.01, (f) => <Value f={f} data={data} />],
       ['rhythm', s.tokens > 0, (f) => <Rhythm f={f} data={data} />],
-      ['versus', prev && prevName && s.tokens > 0, (f) => <Versus f={f} s={s} w={w} name={period.name} prev={prev!} prevName={prevName!} />],
+      ['versus', versus, (f) => <Versus f={f} versus={versus!} />],
       ['conversations', s.sessions.count > 0 && s.sessions.longest, (f) => <Conversations f={f} data={data} />],
     ]
     return slides.filter(([, has]) => has).map(([id, , draw]) => ({ id, render: (size: Size) => draw(FRAMES[size]) }))

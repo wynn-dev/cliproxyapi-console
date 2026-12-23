@@ -19,27 +19,12 @@ import { StoryPlayer } from '@/components/wrapped/story'
 import { consoleApi } from '@/lib/api'
 import type { GitHubContributions, GitHubUsername, ShareSummary } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { dayIndex, deriveWrapped } from '@/lib/wrapped'
+import { dayIndex, deriveWrapped, monthName, monthPair, monthRange } from '@/lib/wrapped'
 
 export const Route = createFileRoute('/_app/wrapped')({ component: WrappedPage })
 
-/** "2026-09" → that month in the viewer's time zone, [from, to). */
-function monthRange(month: string) {
-  const [y, m] = month.split('-').map(Number)
-  return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime(), days: new Date(y, m, 0).getDate() }
-}
-
-/** The month before "2026-09", as "2026-08". */
-function previousMonth(month: string) {
-  const [y, m] = month.split('-').map(Number)
-  const d = new Date(y, m - 2, 1)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-}
-
 /** The picker's choice for every month with usage at once. */
 const ALL = 'all'
-
-const monthName = (month: string) => new Date(`${month}-01T00:00`).toLocaleDateString('en', { month: 'long', year: 'numeric' })
 
 function lastCompleteMonth() {
   const d = new Date()
@@ -101,7 +86,7 @@ function WrappedPage() {
           </EmptyHeader>
         </Empty>
       ) : (
-        <Recap key={month} month={month} oldest={list.at(-1)!} inProgress={month === current} hasPrevious={month !== ALL && list.includes(previousMonth(month))} />
+        <Recap key={month} month={month} months={list} current={current} />
       )}
     </>
   )
@@ -173,30 +158,35 @@ function useGitHub(end: Date) {
   return { username, name, graph }
 }
 
-/** `month` is "2026-09", or ALL: from the start of `oldest`, the first month with usage, to now. */
-function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; oldest: string; inProgress: boolean; hasPrevious: boolean }) {
-  const allTime = month === ALL
-  // Fixed for the page's life: the zone for the queries, and now for all time.
-  const [{ tz, now }] = useState(() => ({ tz: new Date().getTimezoneOffset(), now: Date.now() }))
-  const { from, to, days } = allTime ? { ...monthRange(oldest), to: now } : monthRange(month)
-  const summary = useQuery({
+/** The summary of [from, to), or nothing yet without a range. */
+function useSummary(range: { from: number; to: number } | undefined, tz: number) {
+  const { from, to } = range ?? {}
+  return useQuery({
     queryKey: ['console', 'share', 'summary', from, to],
     queryFn: () => consoleApi<ShareSummary>('/share/summary', { query: { from, to, tz } }),
+    enabled: !!range,
   })
-  const before = allTime ? { from, to } : monthRange(previousMonth(month))
-  const previous = useQuery({
-    queryKey: ['console', 'share', 'summary', before.from, before.to],
-    queryFn: () => consoleApi<ShareSummary>('/share/summary', { query: { from: before.from, to: before.to, tz } }),
-    // A month so far against a whole one would always look like a drop.
-    enabled: hasPrevious && !inProgress,
-  })
+}
+
+/** `month` is "2026-09", or ALL: from the start of the first of `months`, those with usage, to now. */
+function Recap({ month, months, current }: { month: string; months: string[]; current?: string }) {
+  const allTime = month === ALL
+  const inProgress = month === current
+  // Fixed for the page's life: the zone for the queries, and now for all time.
+  const [{ tz, now }] = useState(() => ({ tz: new Date().getTimezoneOffset(), now: Date.now() }))
+  const { from, to, days } = allTime ? { ...monthRange(months.at(-1)!), to: now } : monthRange(month)
+  const summary = useSummary({ from, to }, tz)
+  const pair = monthPair(months, current, now, allTime ? undefined : month)
+  const before = useSummary(pair?.before, tz).data
+  const later = useSummary(pair?.now, tz).data
   const soFar = allTime || inProgress
   const github = useGitHub(new Date(soFar ? now : to - 1))
   const [look, setLook] = useChoice('cpa-console.wrapped-look', LOOKS)
   const [{ id: size }, setSize] = useChoice('cpa-console.wrapped-size', SIZE_NAMES)
   const [price, setPrice] = useState<number | null>()
   const [playing, setPlaying] = useState(false)
-  const share = useShareActions()
+  // The images are drawn at the pixels each size asks for.
+  const share = useShareActions({ pixelRatio: 1 })
   const nodes = useRef(new Map<SlideId, HTMLDivElement>())
 
   if (summary.error) {
@@ -214,15 +204,11 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
   const name = allTime ? 'All time' : monthName(month)
   // All time starts on the first day with traffic, not the 1st of its month, and ends today.
   const start = allTime && s.hours.length ? new Date(s.hours[0].t).setHours(0, 0, 0, 0) : from
-  // Not from the query alone: a disabled query still hands back the month cached from viewing it.
-  // All time has no month before it to compare with.
-  const prev = !allTime && !inProgress && previous.data && previous.data.tokens > 0 ? previous.data : undefined
   const data: LookData = {
     s,
     w: deriveWrapped(s, allTime ? { from: start, days: dayIndex(start, now) + 1 } : { from, days }),
     period: { name, soFar: inProgress, allTime },
-    prev,
-    prevName: prev && monthName(previousMonth(month)).split(' ')[0],
+    versus: pair && before && later && before.tokens > 0 && later.tokens > 0 ? { title: pair.title, before: { ...pair.before, s: before }, now: { ...pair.now, s: later } } : undefined,
     github: github.graph.data && { ...github.graph.data, year: new Date(soFar ? now : from).getFullYear(), soFar },
   }
   const slides = look.slides(data)
@@ -240,11 +226,11 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
           <Choice label="Look" options={LOOKS} value={look.id} onChange={changed(setLook)} />
           <Choice label="Size" options={SIZE_NAMES} value={size} onChange={changed(setSize)} />
           <div className="ml-auto flex gap-2">
-            <Button variant="outline" disabled={!!share.busy} onClick={(e) => share.copyLink(nodes.current.get(slides[0].id)!, e.currentTarget)}>
+            <Button variant="outline" disabled={!!share.busy || !slides.length} onClick={(e) => share.copyLink(nodes.current.get(slides[0].id)!, e.currentTarget)}>
               {share.busy === 'link' ? <Spinner /> : <LinkIcon />}
               Copy link
             </Button>
-            <Button onClick={() => setPlaying(true)}>
+            <Button disabled={!slides.length} onClick={() => setPlaying(true)}>
               <PlayIcon />
               Play
             </Button>
@@ -265,6 +251,15 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
         </div>
         <ShareLink link={share.link} />
       </div>
+
+      {!slides.length && (
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>No images for {allTime ? 'all time' : name}</EmptyTitle>
+            <EmptyDescription>None of its requests used any tokens.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      )}
 
       <div className={cn('grid gap-x-5 gap-y-7', COLUMNS[size])}>
         {slides.map((slide) => (
@@ -292,7 +287,7 @@ function Recap({ month, oldest, inProgress, hasPrevious }: { month: string; olde
         ))}
       </div>
 
-      {playing && <StoryPlayer slides={slides} size={size} name={name} onClose={() => setPlaying(false)} />}
+      {playing && slides.length > 0 && <StoryPlayer slides={slides} size={size} name={name} onClose={() => setPlaying(false)} />}
     </div>
   )
 }

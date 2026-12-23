@@ -12,14 +12,21 @@ export const SIZES: Record<Size, { w: number; h: number }> = {
 
 export type SlideId = 'cover' | 'models' | 'github' | 'value' | 'rhythm' | 'versus' | 'conversations'
 
+/** One of two months compared: `days` of it count. `name` is "October" or "Oct 1–23", and `when` "in October" or "on Oct 1–23". */
+export interface Side {
+  s: ShareSummary
+  name: string
+  when: string
+  days: number
+}
+
 export interface LookData {
   s: ShareSummary
   w: Wrapped
   /** `name` is "November 2026" or "All time". */
   period: { name: string; soFar: boolean; allTime: boolean }
-  /** The month before, for a finished month that has one with tokens. `prevName` is "October". */
-  prev?: ShareSummary
-  prevName?: string
+  /** A month and the one before it, both with tokens: the period's own, or for all time the latest pair. `title` is "November 2026". */
+  versus?: { title: string; before: Side; now: Side }
   /** January 1 of `year` to the end of the period, or to today when `soFar`. Absent without a username. */
   github?: GitHubContributions & { year: number; soFar: boolean }
 }

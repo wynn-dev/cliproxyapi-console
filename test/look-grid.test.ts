@@ -12,7 +12,8 @@ test('every day is a whole square inside its room, for a month and for a year', 
       assert.ok(block.w <= w + 0.5 && block.h <= h + 0.5, where)
       for (const q of squares) {
         assert.ok(q.x >= 0 && q.y >= 40 && q.x + q.w <= w + 0.5 && q.y + q.h <= h + 0.5, where)
-        assert.ok(Math.abs(q.w - (pitch - JOINT)) <= 0.5 && Math.abs(q.h - (pitch - JOINT)) <= 0.5, where)
+        // Edges land on whole pixels, so a square is at most one off its pitch.
+        assert.ok(Math.abs(q.w - (pitch - JOINT)) < 1 && Math.abs(q.h - (pitch - JOINT)) < 1, where)
       }
     }
 })

@@ -20,6 +20,9 @@ export function modelName(id: string) {
     .replace('Flash Lite', 'Flash-Lite')
 }
 
+/** Whether `value` says anything: with a price for none of the models it is 0, which would read as free. */
+export const hasValue = (s: Pick<ShareSummary, 'value' | 'unpricedTokens'>) => s.value > 0 || !s.unpricedTokens
+
 /** The models by name, most tokens first: an effort or a dated release counts with its model. */
 export function modelTotals(s: Pick<ShareSummary, 'topModels'>) {
   const byName = new Map<string, number>()

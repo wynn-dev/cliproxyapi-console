@@ -51,8 +51,8 @@ export function levels(values: number[]) {
   return values.map((n) => (n <= 0 ? 0 : n >= c ? 4 : n >= b ? 3 : n >= a ? 2 : 1))
 }
 
-/** Half pixels are whole ones in the 2× image, so every edge lands on one and stays crisp. */
-const snap = (n: number) => Math.round(n * 2) / 2
+/** Every edge lands on a whole pixel of the image and stays crisp. */
+const snap = Math.round
 
 /** The square in the cell at `x`, `y`, short of the joint after it. */
 export function cell(x: number, y: number, pitch: number): Box {
@@ -111,6 +111,16 @@ export function layoutCount(n: number, w: number, h: number, along: 'w' | 'h') {
   const near = tries.filter((t) => t.pitch >= largest * 0.88)
   const even = near.filter((t) => n - (t.rows - 1) * t.cols >= t.cols / 3)
   return (even.length ? even : near).reduce((a, b) => (b[along] > a[along] + 1 || (b[along] > a[along] - 1 && b.pitch > a.pitch) ? b : a))
+}
+
+/**
+ * A layout next to one more square, `ratio` times as wide as its own: smaller where that one would be wider
+ * than `side`, or the two on top of each other higher than `stack`.
+ */
+export function sharedScale<T extends { cols: number; rows: number; pitch: number }>(layout: T, ratio: number, { side = Infinity, stack = Infinity }: { side?: number; stack?: number }) {
+  const { cols, rows } = layout
+  const pitch = Math.min(layout.pitch, side / ratio + JOINT, (stack + JOINT * (1 + ratio)) / (rows + ratio))
+  return { ...layout, pitch, w: span(cols, pitch), h: span(rows, pitch) }
 }
 
 /** A round amount for one square to stand for, so `total` takes at most 60 of them. `least` is the smallest amount there is. */

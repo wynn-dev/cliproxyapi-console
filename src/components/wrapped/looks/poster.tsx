@@ -4,7 +4,7 @@ import { fmtNumber, fmtPercent } from '@/lib/format'
 import type { GitHubDay, ShareSummary } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { dayIndex, type Wrapped } from '@/lib/wrapped'
-import { modelTotals } from './models'
+import { hasValue, modelTotals } from './models'
 import { UNITS, change, compact, hourName, requestCount, requestWord, short, usd, yearLabel } from './poster-text'
 import { SIZES, type LookData, type Size, type WrappedLook } from './types'
 
@@ -172,7 +172,7 @@ function Cover({ s, period, size }: { s: ShareSummary; period: string; size: Siz
       <Inset size={size}>
         <Pair size={size} first="AI tokens" second={period} />
         <Compact value={s.tokens} size={size} />
-        <Pair size={size} first={`${usd(s.value)} at API prices`} second={requestCount(s.requests)} />
+        <Pair size={size} first={hasValue(s) ? `${usd(s.value)} at API prices` : requestCount(s.requests)} second={hasValue(s) && requestCount(s.requests)} />
       </Inset>
     </Frame>
   )
@@ -379,6 +379,8 @@ function Rhythm({ w, period, size }: { w: Wrapped; period: string; size: Size })
   const label = `of AI tokens on ${WEEKDAYS[best]}s`
   const peak = `Busiest hour: ${WEEKDAYS[Math.floor(top / 24)]} ${hourName(top % 24)}`
 
+  // A wide frame has the words beside the figure, which leaves them their width. Mona Sans sets up to 0.52 of its size a letter.
+  const beside = wide ? 40 + Math.max(label.length, peak.length) * f.text * 0.53 : 0
   const ground = Math.round(f.text * 1.9) + (size === 'story' ? f.bottom - 48 : 0)
   const tall = wide ? 205 : size === 'portrait' ? 420 : 440
   const column = f.w / hours.length
@@ -391,7 +393,7 @@ function Rhythm({ w, period, size }: { w: Wrapped; period: string; size: Size })
         <Pair size={size} first="AI tokens by day and hour" second={period} />
       </Inset>
       <div className="absolute flex" style={{ left: f.x, right: f.x, top: f.top + f.text * (wide ? 2 : 3.4), flexDirection: wide ? 'row' : 'column', alignItems: wide ? 'flex-end' : undefined, gap: 40 }}>
-        <Figure text={share} width={f.w - 2 * f.x} maxHeight={wide ? 210 : 360} fill={!wide} />
+        <Figure text={share} width={f.w - 2 * f.x - beside} maxHeight={wide ? 210 : 360} fill={!wide} />
         <div className="flex flex-col gap-3 whitespace-nowrap">
           <span>{label}</span>
           <span>{peak}</span>
@@ -410,17 +412,16 @@ function Rhythm({ w, period, size }: { w: Wrapped; period: string; size: Size })
   )
 }
 
-/** This month against the one before: the change, over a bar for each month to the same scale. */
-function Versus({ s, prev, period, prevName, size }: { s: ShareSummary; prev: ShareSummary; period: string; prevName: string; size: Size }) {
+/** A month against the one before: the change, over a bar for each month to the same scale. */
+function Versus({ versus: { title, before, now }, size }: { versus: NonNullable<LookData['versus']>; size: Size }) {
   const f = FRAME[size]
   const wide = size === 'wide'
   const width = f.w - 2 * f.x
-  const month = period.split(' ')[0]
-  const max = Math.max(s.tokens, prev.tokens)
+  const max = Math.max(now.s.tokens, before.s.tokens)
   const bar = wide ? 92 : size === 'portrait' ? 300 : 280
   const rows = [
-    { name: month, tokens: s.tokens, background: '#000', color: '#fff' },
-    { name: prevName, tokens: prev.tokens, background: '#fff', color: '#000' },
+    { when: now.when, tokens: now.s.tokens, background: '#000', color: '#fff' },
+    { when: before.when, tokens: before.s.tokens, background: '#fff', color: '#000' },
   ]
   const below = size === 'story' ? f.bottom - 40 : 0
   const fills = [
@@ -431,8 +432,8 @@ function Versus({ s, prev, period, prevName, size }: { s: ShareSummary; prev: Sh
   return (
     <Frame size={size} tone="color" bands={fills}>
       <div className="flex flex-1 flex-col justify-between" style={{ padding: `${f.top}px ${f.x}px ${wide ? 44 : 60}px` }}>
-        <Pair size={size} first={`AI tokens compared with ${prevName}`} second={period} />
-        <Figure text={change(s.tokens, prev.tokens)} width={width} maxHeight={wide ? 312 : 480} />
+        <Pair size={size} first={`AI tokens compared with ${before.name}`} second={title.replace(' so far', '')} />
+        <Figure text={change(now.s.tokens, before.s.tokens)} width={width} maxHeight={wide ? 312 : 480} clear />
       </div>
       <div className="flex flex-col" style={{ paddingBottom: below }}>
         {rows.map((r) => {
@@ -441,16 +442,16 @@ function Versus({ s, prev, period, prevName, size }: { s: ShareSummary; prev: Sh
           // A bar too short for its figure has it alongside.
           const inside = length > f.x + 440
           return (
-            <div key={r.name} className="relative flex flex-col justify-center gap-7 whitespace-nowrap" style={{ height: bar, paddingLeft: inside ? f.x : Math.max(f.x, length + 32), color: inside ? r.color : '#000' }}>
+            <div key={r.when} className="relative flex flex-col justify-center gap-7 whitespace-nowrap" style={{ height: bar, paddingLeft: inside ? f.x : Math.max(f.x, length + 32), color: inside ? r.color : '#000' }}>
               {r.tokens < max && <div className="absolute inset-y-0 left-0" style={{ width: length, background: r.background }} />}
               {wide ? (
-                <span className="relative">{`${tokens} in ${r.name}`}</span>
+                <span className="relative">{`${tokens} ${r.when}`}</span>
               ) : (
                 <>
                   <div className="relative">
-                    <Figure text={tokens} width={width} maxHeight={140} fill={false} />
+                    <Figure text={tokens} width={width} maxHeight={140} fill={false} clear />
                   </div>
-                  <span className="relative">in {r.name}</span>
+                  <span className="relative">{r.when}</span>
                 </>
               )}
             </div>
@@ -512,7 +513,7 @@ function Conversations({ s, period, size }: { s: ShareSummary; period: string; s
 export const poster: WrappedLook = {
   id: 'poster',
   name: 'Poster',
-  slides({ s, w, period, prev, prevName, github }) {
+  slides({ s, w, period, versus, github }) {
     const since = new Date(w.from).toLocaleDateString('en', { month: 'long', day: 'numeric', year: 'numeric' })
     const name = period.allTime ? `Since ${since}` : `${period.name}${period.soFar ? ' so far' : ''}`
     const slides: ReturnType<WrappedLook['slides']> = []
@@ -521,11 +522,9 @@ export const poster: WrappedLook = {
     }
     if (github?.days.length) slides.push({ id: 'github', render: (size) => <GitHub github={github} size={size} /> })
     if (s.tokens > 0) {
-      slides.push(
-        { id: 'value', render: (size) => <Value s={s} w={w} soFar={period.soFar} period={name} size={size} /> },
-        { id: 'rhythm', render: (size) => <Rhythm w={w} period={name} size={size} /> },
-      )
-      if (prev && prevName) slides.push({ id: 'versus', render: (size) => <Versus s={s} prev={prev} period={name} prevName={prevName} size={size} /> })
+      if (hasValue(s)) slides.push({ id: 'value', render: (size) => <Value s={s} w={w} soFar={period.soFar} period={name} size={size} /> })
+      slides.push({ id: 'rhythm', render: (size) => <Rhythm w={w} period={name} size={size} /> })
+      if (versus) slides.push({ id: 'versus', render: (size) => <Versus versus={versus} size={size} /> })
     }
     if (s.sessions.count > 0) slides.push({ id: 'conversations', render: (size) => <Conversations s={s} period={name} size={size} /> })
     return slides

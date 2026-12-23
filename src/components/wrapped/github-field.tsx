@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { ApiError, consoleApi } from '@/lib/api'
 import type { GitHubUsername } from '@/lib/types'
+import { editedUsername } from '@/lib/wrapped'
 
 /** Where the console keeps whose GitHub graph Wrapped shows. */
 export const GITHUB_USERNAME_KEY = ['console', 'share', 'github-username']
@@ -15,20 +16,21 @@ export const GITHUB_USERNAME_KEY = ['console', 'share', 'github-username']
  */
 export function GitHubField({ username, loading, error, onRetry, onChange }: { username: string | null; loading: boolean; error: Error | null; onRetry: () => void; onChange: () => void }) {
   const qc = useQueryClient()
-  const [draft, setDraft] = useState(username ?? '')
+  // What is being typed, else nothing: the field then shows what is saved, also when a save ends after it was drawn afresh.
+  const [draft, setDraft] = useState<string>()
   const save = useMutation({
     mutationFn: (githubUsername: string | null) => consoleApi<GitHubUsername>('/share/github-username', { method: 'PUT', body: { githubUsername } }),
-    onSuccess: (saved) => {
+    onSuccess: (saved, sent) => {
       qc.setQueryData(GITHUB_USERNAME_KEY, saved)
+      setDraft((d) => (d === (sent ?? '') ? undefined : d))
       onChange()
     },
   })
   const commit = () => {
-    // People paste "@name" and the profile's address too.
-    const value = draft.trim().replace(/^(https?:\/\/)?(www\.)?github\.com\//i, '').replace(/^@|\/$/g, '')
+    const value = editedUsername(draft, username)
     setDraft(value)
-    if (value !== (username ?? '')) save.mutate(value || null)
-    else save.reset()
+    if (value !== undefined) save.mutate(value || null)
+    else if (draft !== undefined) save.reset()
   }
   const retry = () => (save.error ? save.mutate(save.variables) : onRetry())
 
@@ -50,7 +52,7 @@ export function GitHubField({ username, loading, error, onRetry, onChange }: { u
             spellCheck={false}
             aria-invalid={!!failure && !busy}
             aria-describedby="wrapped-github-note"
-            value={draft}
+            value={draft ?? username ?? ''}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => e.key === 'Enter' && commit()}

@@ -5,6 +5,59 @@ import type { ShareSummary } from './types'
  * series, so days, weekdays and hours are the viewer's own (DST included).
  */
 
+/** "2026-09" → that month in the viewer's time zone, [from, to). */
+export function monthRange(month: string) {
+  const [y, m] = month.split('-').map(Number)
+  return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime(), days: new Date(y, m, 0).getDate() }
+}
+
+/** How many days the month of `t` has. */
+export const monthDays = (t: number) => new Date(new Date(t).getFullYear(), new Date(t).getMonth() + 1, 0).getDate()
+
+/** The month before "2026-09", as "2026-08". */
+function previousMonth(month: string) {
+  const [y, m] = month.split('-').map(Number)
+  const d = new Date(y, m - 2, 1)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+export const monthName = (month: string) => new Date(`${month}-01T00:00`).toLocaleDateString('en', { month: 'long', year: 'numeric' })
+
+/**
+ * The two months "Month before" compares: `month` and the one before it, or for all time (no `month`) the
+ * latest finished month that has one before it, else the current one. A month so far goes against the same
+ * days of the month before, up to the same time, and both are named by those days.
+ */
+export function monthPair(months: string[], current: string | undefined, now: number, month?: string) {
+  const pairs = months.filter((m) => months.includes(previousMonth(m)))
+  const later = month ? pairs.find((m) => m === month) : (pairs.find((m) => m !== current) ?? pairs[0])
+  if (!later) return
+  const [a, b] = [monthRange(previousMonth(later)), monthRange(later)]
+  if (later !== current) {
+    const side = (m: string, { from, to, days }: typeof a) => ({ from, to, days, name: monthName(m).split(' ')[0], when: `in ${monthName(m).split(' ')[0]}` })
+    return { title: monthName(later), before: side(previousMonth(later), a), now: side(later, b) }
+  }
+  const t = new Date(now)
+  const first = new Date(a.from)
+  const same = new Date(first.getFullYear(), first.getMonth(), t.getDate(), t.getHours(), t.getMinutes()).getTime()
+  const side = (from: number, to: number, days: number) => {
+    const name = `${new Date(from).toLocaleDateString('en', { month: 'short' })} 1${days > 1 ? `–${days}` : ''}`
+    return { from, to, days, name, when: `on ${name}` }
+  }
+  return {
+    title: `${monthName(later)} so far`,
+    before: side(a.from, Math.min(same, a.to), Math.min(t.getDate(), a.days)),
+    now: side(b.from, b.to, t.getDate()),
+  }
+}
+
+/** The username to save for what was typed (undefined for nothing), or undefined when that is the one saved. */
+export function editedUsername(typed: string | undefined, saved: string | null) {
+  // People paste "@name" and the profile's address too.
+  const value = typed?.trim().replace(/^(https?:\/\/)?(www\.)?github\.com\//i, '').replace(/^@|\/$/g, '')
+  return value === (saved ?? '') ? undefined : value
+}
+
 /** Local hours of each part of the day; night wraps past midnight. */
 const DAY_PARTS = [
   { range: '5 to 9 am', hours: [5, 6, 7, 8] },

@@ -144,4 +144,4 @@ app beside it, injected into a pinned Node 24.
 
 ## License
 
-MIT
+[MIT](LICENSE)

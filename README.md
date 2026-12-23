@@ -20,7 +20,8 @@ cliproxyui
 
 The first line installs a single binary for Linux or macOS (x64 and arm64) into `~/.local/bin`, without sudo, after
 checking it against the release's `SHA256SUMS`. The second starts the console and prints a setup link. Open it, choose the
-proxy's port, save the management key it generated, and click **Start CLIProxyAPI**.
+proxy's port, save the management key it generated, and click **Start CLIProxyAPI**. While you fill in the form, the
+console downloads the latest CLIProxyAPI release for your platform and checks it against that release's checksums.
 
 ## See when each limit runs out
 

@@ -1,4 +1,4 @@
-import { fmtCompact, fmtDuration, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
+import { fmtCompact, fmtNumber, fmtPercent, fmtUsd } from '@/lib/format'
 import { PRICES_AS_OF } from '@/lib/prices'
 import {
   buildFullYearWeeks,
@@ -8,6 +8,7 @@ import {
   fmtDeltaPts,
   fmtDollars,
   fmtHourLabel,
+  fmtLongDuration,
   fmtMultiple,
   fmtPriceDate,
   fmtShare,
@@ -48,40 +49,21 @@ const SHEET_PADDING: Record<Size, string> = {
 const PROP_NUMS: React.CSSProperties = { fontVariantNumeric: 'proportional-nums' }
 const TAB_NUMS: React.CSSProperties = { fontVariantNumeric: 'tabular-nums' }
 
-/** Fit a standalone display figure cleanly inside the wide (784px) or tall (936px) column without wrapping. */
+/** Fit a standalone proportional display figure cleanly to its column width (accounting for narrow 1s/dots and wide Ms). */
 function heroFontSize(text: string, size: Size, cap?: number): number {
-  const n = text.length
-  const base =
-    size === 'wide'
-      ? n >= 10
-        ? 124
-        : n === 9
-          ? 142
-          : n === 8
-            ? 162
-            : n === 7
-              ? 192
-              : n === 6
-                ? 224
-                : 256
-      : n >= 10
-        ? 142
-        : n === 9
-          ? 162
-          : n === 8
-            ? 184
-            : n === 7
-              ? size === 'story'
-                ? 220
-                : 210
-              : n === 6
-                ? size === 'story'
-                  ? 272
-                  : 262
-                : size === 'story'
-                  ? 298
-                  : 286
-  return cap != null ? Math.min(base, cap) : base
+  let emWidth = 0
+  for (const ch of text) {
+    if (ch === '.' || ch === ',') emWidth += 0.28
+    else if (ch === '1') emWidth += 0.44
+    else if (ch === 'M' || ch === 'W' || ch === '%') emWidth += 0.84
+    else if (ch === 'B' || ch === 'K' || ch === 'T' || ch === '$' || ch === '+') emWidth += 0.66
+    else emWidth += 0.62
+  }
+  const avail = size === 'wide' ? 760 : 916
+  const maxPx = size === 'wide' ? 256 : size === 'story' ? 326 : 318
+  const fitted = Math.floor(avail / Math.max(1.5, emWidth))
+  const upper = cap != null ? Math.min(maxPx, cap) : maxPx
+  return Math.max(96, Math.min(upper, fitted))
 }
 
 function Sheet({ size, children }: { size: Size; children: React.ReactNode }) {
@@ -793,13 +775,13 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
   const planDetail =
     s.planPrice != null
       ? w.months > 1
-        ? `${w.months} months at ${fmtDollars(s.planPrice)}/mo`
-        : `${fmtDollars(s.planPrice)}/mo plan`
+        ? `${w.months} months at ${fmtDollars(s.planPrice)} a month`
+        : `${fmtDollars(s.planPrice)} a month`
       : null
 
   if (size !== 'wide') {
     const isStory = size === 'story'
-    const heroSize = heroFontSize(valueText, size)
+    const heroSize = heroFontSize(valueText, size, isStory ? 228 : 218)
     const hasPlan = planCost != null && planCostText != null
 
     return (
@@ -818,8 +800,8 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
             >
               {valueText}
             </div>
-            <div className="mt-[22px] text-[36px] leading-none" style={{ color: INK.muted }}>
-              at public API prices
+            <div className="mt-[22px] text-[34px] leading-snug" style={{ color: INK.muted }}>
+              at public API prices, {priceDate}
             </div>
           </div>
         </div>
@@ -864,7 +846,7 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
               )}
             </div>
 
-            <div className="flex flex-col" style={{ gap: isStory ? 44 : 36 }}>
+            <div className="flex flex-col" style={{ gap: isStory ? 38 : 32 }}>
               <div className="flex items-start justify-between gap-[32px]">
                 <div className="shrink-0 pt-[10px] text-[30px] leading-none" style={{ color: INK.muted }}>
                   Plan cost
@@ -884,10 +866,11 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-[10px] text-[28px] leading-snug" style={{ color: INK.muted }}>
-                <div>{priceDate} API prices</div>
-                {unpricedNote && <div style={PROP_NUMS}>{unpricedNote}</div>}
-              </div>
+              {unpricedNote && (
+                <div className="text-[28px] leading-snug" style={{ ...PROP_NUMS, color: INK.muted }}>
+                  {unpricedNote}
+                </div>
+              )}
             </div>
           </>
         ) : (
@@ -934,10 +917,11 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-[10px] text-[28px] leading-snug" style={{ color: INK.muted }}>
-                <div>{priceDate} API prices</div>
-                {unpricedNote && <div style={PROP_NUMS}>{unpricedNote}</div>}
-              </div>
+              {unpricedNote && (
+                <div className="text-[28px] leading-snug" style={{ ...PROP_NUMS, color: INK.muted }}>
+                  {unpricedNote}
+                </div>
+              )}
             </div>
           </>
         )}
@@ -946,17 +930,18 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
   }
 
   // Wide (1200×675)
-  const heroSize = heroFontSize(valueText, 'wide')
+  const heroSize = heroFontSize(valueText, 'wide', 200)
   const hasPlan = planCost != null && planCostText != null
 
   return (
     <div className="grid h-full grid-cols-[256px_1fr] gap-x-[48px]">
       <div className="flex min-w-0 flex-col justify-between">
         <WideGutterTitle title="Value" subtitle={periodTitle} />
-        <div className="space-y-[10px] text-[24px] leading-[1.3]" style={{ color: INK.muted }}>
-          <div>{priceDate} API prices</div>
-          {unpricedNote && <div style={PROP_NUMS}>{unpricedNote}</div>}
-        </div>
+        {unpricedNote && (
+          <div className="text-[24px] leading-[1.3]" style={{ ...PROP_NUMS, color: INK.muted }}>
+            {unpricedNote}
+          </div>
+        )}
       </div>
 
       <div className="flex min-w-0 flex-col justify-between">
@@ -972,8 +957,8 @@ function ValueSlide({ data, size }: { data: LookData; size: Size }) {
           >
             {valueText}
           </div>
-          <div className="mt-[22px] text-[30px] leading-none" style={{ color: INK.muted }}>
-            at public API prices
+          <div className="mt-[22px] text-[28px] leading-none" style={{ color: INK.muted }}>
+            at public API prices, {priceDate}
           </div>
         </div>
 
@@ -1082,10 +1067,7 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
 
   if (size !== 'wide') {
     const isStory = size === 'story'
-    const barW = 32
-    const gap = 7
-    const chartH = isStory ? 340 : 280
-    const chartW = 24 * barW + 23 * gap // 929px inside 936px
+    const chartH = isStory ? 340 : 284
 
     return (
       <div className="flex h-full flex-col justify-between">
@@ -1093,8 +1075,8 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
           <TallMasthead title="Daily rhythm" right={periodTitle} />
           <div style={{ marginTop: isStory ? 64 : 50 }}>
             <div
-              className="text-[196px] font-semibold leading-[0.86] tracking-[-0.03em]"
-              style={{ ...PROP_NUMS, marginLeft: '-0.04em', color: INK.ink }}
+              className="whitespace-nowrap text-[196px] font-semibold leading-[0.86] tracking-[-0.015em]"
+              style={{ ...PROP_NUMS, marginLeft: '-0.035em', color: INK.ink }}
             >
               {fmtHourLabel(peakHour)}
             </div>
@@ -1104,13 +1086,13 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
           </div>
         </div>
 
-        <div>
-          <div className="flex items-end" style={{ width: chartW, height: chartH, gap }}>
+        <div className="w-full">
+          <div className="flex w-full items-end gap-[7px]" style={{ height: chartH }}>
             {w.byHour.map((n, h) => (
               <div
                 key={h}
+                className="min-w-0 flex-1"
                 style={{
-                  width: barW,
                   height: n > 0 ? Math.max(10, Math.round((n / maxHour) * chartH)) : 0,
                   borderRadius: n > 0 ? '4px 4px 0 0' : 0,
                   backgroundColor: h === peakHour ? INK.spot : n > 0 ? INK.ink : 'transparent',
@@ -1118,14 +1100,14 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
               />
             ))}
           </div>
-          <div className="relative mt-[18px] h-[30px]" style={{ width: chartW }}>
+          <div className="relative mt-[18px] h-[30px] w-full">
             {ticks.map((t) => (
               <span
                 key={t.hour}
-                className="absolute top-0 text-[28px] leading-none"
+                className="absolute top-0 whitespace-nowrap text-[28px] leading-none"
                 style={{
                   color: INK.muted,
-                  left: t.align === 'right' ? undefined : t.align === 'center' ? t.hour * (barW + gap) + barW / 2 : 0,
+                  left: t.align === 'right' ? undefined : t.align === 'center' ? `${((t.hour + 0.5) / 24) * 100}%` : 0,
                   right: t.align === 'right' ? 0 : undefined,
                   transform: t.align === 'center' ? 'translateX(-50%)' : undefined,
                 }}
@@ -1136,22 +1118,30 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
           </div>
         </div>
 
-        <div className="flex flex-col" style={{ gap: isStory ? 46 : 36 }}>
-          <div className="flex items-baseline justify-between gap-[32px]">
-            <div className="text-[30px] leading-none" style={{ color: INK.muted }}>
-              {windowLabel}
+        <div className="flex flex-col" style={{ gap: isStory ? 54 : 44 }}>
+          <div className="grid grid-cols-2 gap-x-[36px]">
+            <div className="min-w-0">
+              <div
+                className="whitespace-nowrap text-[92px] font-semibold leading-[0.88] tracking-[-0.015em]"
+                style={{ ...PROP_NUMS, marginLeft: '-0.025em', color: INK.ink }}
+              >
+                {windowShare}
+              </div>
+              <div className="mt-[16px] text-[28px] leading-snug" style={{ color: INK.muted }}>
+                of tokens, {windowLabel}
+              </div>
             </div>
-            <div className="text-right text-[84px] font-semibold leading-[0.9] tracking-[-0.02em]" style={{ ...TAB_NUMS, color: INK.ink }}>
-              {windowShare}
-            </div>
-          </div>
 
-          <div className="flex items-baseline justify-between gap-[32px]">
-            <div className="text-[30px] leading-none" style={{ color: INK.muted }}>
-              Weekends
-            </div>
-            <div className="text-right text-[84px] font-semibold leading-[0.9] tracking-[-0.02em]" style={{ ...TAB_NUMS, color: INK.ink }}>
-              {weekendShare}
+            <div className="min-w-0">
+              <div
+                className="whitespace-nowrap text-[92px] font-semibold leading-[0.88] tracking-[-0.015em]"
+                style={{ ...PROP_NUMS, marginLeft: '-0.025em', color: INK.ink }}
+              >
+                {weekendShare}
+              </div>
+              <div className="mt-[16px] text-[28px] leading-snug" style={{ color: INK.muted }}>
+                of tokens on weekends
+              </div>
             </div>
           </div>
 
@@ -1159,7 +1149,10 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
             <div className="text-[30px] leading-none" style={{ color: INK.muted }}>
               Active days
             </div>
-            <div className="text-right text-[84px] font-semibold leading-[0.9] tracking-[-0.02em]" style={{ ...TAB_NUMS, color: INK.ink }}>
+            <div
+              className="whitespace-nowrap text-right text-[78px] font-semibold leading-[0.9] tracking-[-0.015em]"
+              style={{ ...TAB_NUMS, color: INK.ink }}
+            >
               {w.activeDays}
             </div>
           </div>
@@ -1168,58 +1161,60 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
     )
   }
 
-  // Wide (1200×675): 24 × 38px bars + 23 × 7px gaps = 1073px (fits 1088px).
-  const barW = 38
-  const gap = 7
-  const chartW = 24 * barW + 23 * gap
-  const chartH = 240
+  // Wide (1200×675): full-width 24-hour bars aligned flush with the masthead and figures above.
+  const chartH = 248
 
   return (
     <div className="flex h-full flex-col justify-between">
-      <div className="grid grid-cols-[256px_1fr] items-start gap-x-[48px]">
-        <WideGutterTitle title="Daily rhythm" subtitle={periodTitle} />
+      <div className="flex items-baseline justify-between gap-[32px]">
+        <div className="text-[36px] font-medium leading-none tracking-[-0.02em]" style={{ color: INK.ink }}>
+          Daily rhythm
+        </div>
+        <div className="shrink-0 text-[26px] leading-none" style={{ color: INK.muted }}>
+          {periodTitle}
+        </div>
+      </div>
 
-        <div className="flex min-w-0 items-end justify-between gap-[32px]">
-          <div>
-            <div
-              className="text-[126px] font-semibold leading-[0.86] tracking-[-0.03em]"
-              style={{ ...PROP_NUMS, marginLeft: '-0.04em', color: INK.ink }}
-            >
-              {fmtHourLabel(peakHour)}
+      <div className="flex items-end justify-between gap-[32px]">
+        <div>
+          <div
+            className="whitespace-nowrap text-[120px] font-semibold leading-[0.86] tracking-[-0.015em]"
+            style={{ ...PROP_NUMS, marginLeft: '-0.035em', color: INK.ink }}
+          >
+            {fmtHourLabel(peakHour)}
+          </div>
+          <div className="mt-[14px] text-[26px] leading-none" style={{ color: INK.muted }}>
+            peak hour
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-end gap-[56px]">
+          <div className="text-right">
+            <div className="whitespace-nowrap text-[64px] font-semibold leading-[0.9] tracking-[-0.015em]" style={{ ...PROP_NUMS, color: INK.ink }}>
+              {windowShare}
             </div>
-            <div className="mt-[16px] text-[26px] leading-none" style={{ color: INK.muted }}>
-              peak hour
+            <div className="mt-[14px] whitespace-nowrap text-[24px] leading-none" style={{ color: INK.muted }}>
+              of tokens, {windowLabel}
             </div>
           </div>
-
-          <div className="flex shrink-0 items-end gap-[48px]">
-            <div className="text-right">
-              <div className="text-[64px] font-semibold leading-[0.9] tracking-[-0.02em]" style={{ ...PROP_NUMS, color: INK.ink }}>
-                {windowShare}
-              </div>
-              <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
-                {windowLabel}
-              </div>
+          <div className="text-right">
+            <div className="whitespace-nowrap text-[64px] font-semibold leading-[0.9] tracking-[-0.015em]" style={{ ...PROP_NUMS, color: INK.ink }}>
+              {weekendShare}
             </div>
-            <div className="text-right">
-              <div className="text-[64px] font-semibold leading-[0.9] tracking-[-0.02em]" style={{ ...PROP_NUMS, color: INK.ink }}>
-                {weekendShare}
-              </div>
-              <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
-                on weekends
-              </div>
+            <div className="mt-[14px] whitespace-nowrap text-[24px] leading-none" style={{ color: INK.muted }}>
+              of tokens on weekends
             </div>
           </div>
         </div>
       </div>
 
-      <div>
-        <div className="flex items-end" style={{ width: chartW, height: chartH, gap }}>
+      <div className="w-full">
+        <div className="flex w-full items-end gap-[7px]" style={{ height: chartH }}>
           {w.byHour.map((n, h) => (
             <div
               key={h}
+              className="min-w-0 flex-1"
               style={{
-                width: barW,
                 height: n > 0 ? Math.max(8, Math.round((n / maxHour) * chartH)) : 0,
                 borderRadius: n > 0 ? '4px 4px 0 0' : 0,
                 backgroundColor: h === peakHour ? INK.spot : n > 0 ? INK.ink : 'transparent',
@@ -1227,14 +1222,14 @@ function RhythmSlide({ data, size }: { data: LookData; size: Size }) {
             />
           ))}
         </div>
-        <div className="relative mt-[16px] h-[26px]" style={{ width: chartW }}>
+        <div className="relative mt-[16px] h-[26px] w-full">
           {ticks.map((t) => (
             <span
               key={t.hour}
-              className="absolute top-0 text-[24px] leading-none"
+              className="absolute top-0 whitespace-nowrap text-[24px] leading-none"
               style={{
                 color: INK.muted,
-                left: t.align === 'right' ? undefined : t.align === 'center' ? t.hour * (barW + gap) + barW / 2 : 0,
+                left: t.align === 'right' ? undefined : t.align === 'center' ? `${((t.hour + 0.5) / 24) * 100}%` : 0,
                 right: t.align === 'right' ? 0 : undefined,
                 transform: t.align === 'center' ? 'translateX(-50%)' : undefined,
               }}
@@ -1275,12 +1270,13 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
     })
   }
 
+  const tokenMax = Math.max(prev.tokens, s.tokens, 1)
+  const prevPct = Math.max(6, Math.round((prev.tokens / tokenMax) * 100))
+  const currPct = Math.max(6, Math.round((s.tokens / tokenMax) * 100))
+
   if (size !== 'wide') {
     const isStory = size === 'story'
     const heroSize = deltaText.length >= 6 ? 184 : isStory ? 248 : 236
-    const tokenMax = Math.max(prev.tokens, s.tokens, 1)
-    const prevPct = Math.max(6, Math.round((prev.tokens / tokenMax) * 100))
-    const currPct = Math.max(6, Math.round((s.tokens / tokenMax) * 100))
     const detailRows = rows.slice(1)
     const maxValLen = Math.max(...detailRows.map((r) => Math.max(r.before.length, r.now.length)))
     const colFont = maxValLen >= 10 ? 34 : maxValLen >= 9 ? 38 : 44
@@ -1288,7 +1284,7 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
     return (
       <div className="flex h-full flex-col justify-between">
         <div>
-          <TallMasthead title={`vs ${priorShort}`} right={period.name} />
+          <TallMasthead title={`Compared with ${priorShort}`} right={period.name} />
           <div style={{ marginTop: isStory ? 60 : 48 }}>
             <div
               className="whitespace-nowrap font-semibold leading-[0.86] tracking-[-0.015em]"
@@ -1372,15 +1368,19 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
     )
   }
 
-  // Wide (1200×675): Left gutter has vs Month + giant emerald delta; right stage has clean 4-column statement.
-  const heroSize = deltaText.length >= 6 ? 94 : 120
-  const maxValLen = Math.max(...rows.map((r) => Math.max(r.before.length, r.now.length)))
-  const colFont = maxValLen >= 10 ? 30 : maxValLen >= 9 ? 33 : 38
+  // Wide (1200×675): Dominant +21% figure, two proportional token bars, and two concise lines (API value, Requests).
+  const wideLines = rows.slice(1, 3)
+  const heroSize = deltaText.length >= 6 ? 132 : 162
+  const maxValLen = Math.max(...wideLines.map((r) => Math.max(r.before.length, r.now.length)))
+  const lineFont = maxValLen >= 10 ? 28 : 34
 
   return (
-    <div className="grid h-full grid-cols-[276px_1fr] gap-x-[48px]">
+    <div className="grid h-full grid-cols-[256px_1fr] gap-x-[48px]">
       <div className="flex min-w-0 flex-col justify-between">
-        <WideGutterTitle title={`vs ${priorShort}`} subtitle={period.name} />
+        <WideGutterTitle title={`Compared with ${priorShort}`} subtitle={period.name} />
+      </div>
+
+      <div className="flex min-w-0 flex-col justify-between">
         <div>
           <div
             className="whitespace-nowrap font-semibold leading-[0.86] tracking-[-0.015em]"
@@ -1388,45 +1388,74 @@ function VersusSlide({ data, size }: { data: LookData; size: Size }) {
           >
             {deltaText}
           </div>
-          <div className="mt-[16px] text-[24px] leading-snug" style={{ color: INK.muted }}>
+          <div className="mt-[16px] text-[28px] leading-none" style={{ color: INK.muted }}>
             {deltaDirection}
           </div>
         </div>
-      </div>
 
-      <div className="flex min-w-0 flex-col justify-between py-[4px]">
-        <div className="grid grid-cols-[1.1fr_1fr_1fr_0.9fr] items-baseline gap-x-[16px] text-[24px] leading-none" style={{ color: INK.muted }}>
-          <span />
-          <span className="text-right">{priorShort}</span>
-          <span className="text-right font-medium" style={{ color: INK.ink }}>
-            {currentShort}
-          </span>
-          <span className="text-right">Change</span>
+        <div className="flex flex-col gap-[22px]">
+          <div>
+            <div className="mb-[10px] flex items-baseline justify-between text-[24px] leading-none">
+              <span style={{ color: INK.muted }}>{priorShort}</span>
+              <span className="font-medium" style={{ ...TAB_NUMS, color: INK.muted }}>
+                {fmtCompact(prev.tokens)}
+              </span>
+            </div>
+            <div
+              style={{
+                width: `${prevPct}%`,
+                height: 36,
+                borderRadius: 4,
+                backgroundColor: INK.segments[4],
+              }}
+            />
+          </div>
+
+          <div>
+            <div className="mb-[10px] flex items-baseline justify-between text-[24px] leading-none">
+              <span className="font-semibold" style={{ color: INK.ink }}>
+                {currentShort}
+              </span>
+              <span className="font-semibold" style={{ ...TAB_NUMS, color: INK.ink }}>
+                {fmtCompact(s.tokens)}
+              </span>
+            </div>
+            <div
+              style={{
+                width: `${currPct}%`,
+                height: 36,
+                borderRadius: 4,
+                backgroundColor: INK.spot,
+              }}
+            />
+          </div>
         </div>
 
-        {rows.map((r) => (
-          <div key={r.label} className="grid grid-cols-[1.1fr_1fr_1fr_0.9fr] items-baseline gap-x-[16px]">
-            <span className="whitespace-nowrap text-[26px] leading-none" style={{ color: INK.muted }}>
-              {r.label}
-            </span>
-            <span className="whitespace-nowrap text-right leading-none" style={{ ...TAB_NUMS, fontSize: colFont - 4, color: INK.muted }}>
-              {r.before}
-            </span>
-            <span className="whitespace-nowrap text-right font-semibold leading-none" style={{ ...TAB_NUMS, fontSize: colFont, color: INK.ink }}>
-              {r.now}
-            </span>
-            <span className="whitespace-nowrap text-right text-[28px] font-medium leading-none" style={{ ...TAB_NUMS, color: INK.muted }}>
-              {r.delta}
-            </span>
-          </div>
-        ))}
+        <div className="flex flex-col gap-[22px]">
+          {wideLines.map((r) => (
+            <div key={r.label} className="grid grid-cols-[1.05fr_1fr_1fr_0.75fr] items-baseline gap-x-[16px]">
+              <span className="whitespace-nowrap text-[24px] leading-none" style={{ color: INK.muted }}>
+                {r.label}
+              </span>
+              <span className="whitespace-nowrap text-right leading-none" style={{ ...TAB_NUMS, fontSize: lineFont - 4, color: INK.muted }}>
+                {r.before}
+              </span>
+              <span className="whitespace-nowrap text-right font-semibold leading-none" style={{ ...TAB_NUMS, fontSize: lineFont, color: INK.ink }}>
+                {r.now}
+              </span>
+              <span className="whitespace-nowrap text-right text-[26px] font-medium leading-none" style={{ ...TAB_NUMS, color: INK.muted }}>
+                {r.delta}
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   )
 }
 
 /* -------------------------------------------------------------------------------------------------
- * 7. CONVERSATIONS — thread count hero + longest thread highlighted in Ledger Emerald
+ * 7. CONVERSATIONS — count hero + longest conversation (measured by requests) in Ledger Emerald
  * -----------------------------------------------------------------------------------------------*/
 
 function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
@@ -1438,15 +1467,16 @@ function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
   const countText = fmtNumber(sessions.count)
   const avgRequests = Math.max(1, Math.round(sessions.requests / sessions.count))
   const longest = sessions.longest
+  const longestSpan = longest && longest.ms > 0 ? fmtLongDuration(longest.ms) : null
 
   if (size !== 'wide') {
     const isStory = size === 'story'
-    const heroSize = heroFontSize(countText, size)
+    const heroSize = heroFontSize(countText, size, isStory ? 236 : 224)
 
     return (
       <div className="flex h-full flex-col justify-between">
         <div>
-          <TallMasthead title="Conversations" right={periodTitle} />
+          <TallMasthead title={periodTitle} />
           <div style={{ marginTop: isStory ? 60 : 48 }}>
             <div
               className="whitespace-nowrap font-semibold leading-[0.86] tracking-[-0.015em]"
@@ -1466,14 +1496,16 @@ function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
               className="whitespace-nowrap font-semibold leading-[0.86] tracking-[-0.015em]"
               style={{ ...PROP_NUMS, fontSize: isStory ? 168 : 154, marginLeft: '-0.03em', color: INK.spot }}
             >
-              {fmtCompact(longest.tokens)}
+              {fmtNumber(longest.requests)}
             </div>
-            <div className="mt-[18px] text-[34px] leading-none" style={{ color: INK.muted }}>
-              tokens in longest thread
+            <div className="mt-[18px] text-[34px] leading-snug" style={{ color: INK.muted }}>
+              requests in the longest conversation
             </div>
-            <div className="mt-[12px] text-[30px] leading-none" style={{ ...PROP_NUMS, color: INK.muted }}>
-              {fmtNumber(longest.requests)} requests{longest.ms > 0 ? ` over ${fmtDuration(longest.ms)}` : ''}
-            </div>
+            {longestSpan && (
+              <div className="mt-[10px] text-[30px] leading-none" style={{ ...PROP_NUMS, color: INK.muted }}>
+                over {longestSpan}
+              </div>
+            )}
           </div>
         ) : (
           <div>
@@ -1484,12 +1516,26 @@ function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
               {fmtCompact(sessions.requests)}
             </div>
             <div className="mt-[18px] text-[34px] leading-none" style={{ color: INK.muted }}>
-              requests in threads
+              requests across conversations
             </div>
           </div>
         )}
 
         <div className="flex flex-col" style={{ gap: isStory ? 50 : 40 }}>
+          {longest && (
+            <div className="flex items-baseline justify-between gap-[32px]">
+              <div className="shrink-0 text-[30px] leading-none" style={{ color: INK.muted }}>
+                Tokens in longest
+              </div>
+              <div
+                className="whitespace-nowrap text-right text-[88px] font-semibold leading-[0.9] tracking-[-0.015em]"
+                style={{ ...TAB_NUMS, color: INK.ink }}
+              >
+                {fmtCompact(longest.tokens)}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-start justify-between gap-[32px]">
             <div className="shrink-0 pt-[10px] text-[30px] leading-none" style={{ color: INK.muted }}>
               Average length
@@ -1502,20 +1548,8 @@ function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
                 {fmtNumber(avgRequests)}
               </div>
               <div className="mt-[12px] text-[28px] leading-none" style={{ color: INK.muted }}>
-                {avgRequests === 1 ? 'request per thread' : 'requests per thread'}
+                {avgRequests === 1 ? 'request per conversation' : 'requests per conversation'}
               </div>
-            </div>
-          </div>
-
-          <div className="flex items-baseline justify-between gap-[32px]">
-            <div className="shrink-0 text-[30px] leading-none" style={{ color: INK.muted }}>
-              {sessions.compactions > 0 ? 'Compactions' : 'Thread requests'}
-            </div>
-            <div
-              className="whitespace-nowrap text-right text-[88px] font-semibold leading-[0.9] tracking-[-0.015em]"
-              style={{ ...TAB_NUMS, color: INK.ink }}
-            >
-              {sessions.compactions > 0 ? fmtNumber(sessions.compactions) : fmtCompact(sessions.requests)}
             </div>
           </div>
         </div>
@@ -1524,27 +1558,25 @@ function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
   }
 
   // Wide (1200×675)
-  const heroSize = heroFontSize(countText, 'wide')
+  const heroSize = heroFontSize(countText, 'wide', 208)
 
   return (
     <div className="grid h-full grid-cols-[256px_1fr] gap-x-[48px]">
       <div className="flex min-w-0 flex-col justify-between">
-        <WideGutterTitle title="Conversations" subtitle={periodTitle} />
+        <WideGutterTitle title={periodTitle} />
         <div>
           <div className="text-[24px] leading-none" style={{ color: INK.muted }}>
-            {sessions.compactions > 0 ? 'Compactions' : 'Average length'}
+            Average length
           </div>
           <div
-            className="mt-[14px] whitespace-nowrap text-[56px] font-semibold leading-[0.94] tracking-[-0.015em]"
+            className="mt-[14px] whitespace-nowrap text-[58px] font-semibold leading-[0.94] tracking-[-0.015em]"
             style={{ ...PROP_NUMS, marginLeft: '-0.025em', color: INK.ink }}
           >
-            {sessions.compactions > 0 ? fmtNumber(sessions.compactions) : fmtNumber(avgRequests)}
+            {fmtNumber(avgRequests)}
           </div>
-          {sessions.compactions === 0 && (
-            <div className="mt-[10px] text-[24px] leading-none" style={{ color: INK.muted }}>
-              {avgRequests === 1 ? 'request per thread' : 'requests per thread'}
-            </div>
-          )}
+          <div className="mt-[10px] text-[24px] leading-snug" style={{ color: INK.muted }}>
+            {avgRequests === 1 ? 'request per conversation' : 'requests per conversation'}
+          </div>
         </div>
       </div>
 
@@ -1562,60 +1594,43 @@ function ConversationsSlide({ data, size }: { data: LookData; size: Size }) {
         </div>
 
         {longest ? (
-          <div className="grid grid-cols-3 gap-x-[28px]">
+          <div className="grid grid-cols-[1.35fr_1fr] gap-x-[40px]">
             <div className="min-w-0">
               <div
-                className="whitespace-nowrap text-[68px] font-semibold leading-[0.94] tracking-[-0.015em]"
+                className="whitespace-nowrap text-[74px] font-semibold leading-[0.92] tracking-[-0.015em]"
                 style={{ ...PROP_NUMS, marginLeft: '-0.025em', color: INK.spot }}
-              >
-                {fmtCompact(longest.tokens)}
-              </div>
-              <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
-                in longest thread
-              </div>
-            </div>
-
-            <div className="min-w-0">
-              <div
-                className="whitespace-nowrap text-[68px] font-semibold leading-[0.94] tracking-[-0.015em]"
-                style={{ ...PROP_NUMS, marginLeft: '-0.025em', color: INK.ink }}
               >
                 {fmtNumber(longest.requests)}
               </div>
-              <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
-                requests in longest
+              <div className="mt-[14px] text-[24px] leading-snug" style={{ color: INK.muted }}>
+                requests in the longest conversation
               </div>
+              {longestSpan && (
+                <div className="mt-[6px] text-[24px] leading-none" style={{ ...PROP_NUMS, color: INK.muted }}>
+                  over {longestSpan}
+                </div>
+              )}
             </div>
 
             <div className="min-w-0">
               <div
-                className="whitespace-nowrap text-[68px] font-semibold leading-[0.94] tracking-[-0.015em]"
+                className="whitespace-nowrap text-[74px] font-semibold leading-[0.92] tracking-[-0.015em]"
                 style={{ ...PROP_NUMS, marginLeft: '-0.025em', color: INK.ink }}
               >
-                {longest.ms > 0 ? fmtDuration(longest.ms) : fmtNumber(avgRequests)}
+                {fmtCompact(longest.tokens)}
               </div>
-              <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
-                {longest.ms > 0 ? 'longest span' : 'avg requests'}
+              <div className="mt-[14px] text-[24px] leading-snug" style={{ color: INK.muted }}>
+                tokens in that conversation
               </div>
             </div>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-x-[36px]">
-            <div>
-              <div className="whitespace-nowrap text-[68px] font-semibold leading-[0.94] tracking-[-0.015em]" style={{ ...PROP_NUMS, color: INK.spot }}>
-                {fmtCompact(sessions.requests)}
-              </div>
-              <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
-                requests in threads
-              </div>
+          <div>
+            <div className="whitespace-nowrap text-[74px] font-semibold leading-[0.92] tracking-[-0.015em]" style={{ ...PROP_NUMS, color: INK.spot }}>
+              {fmtCompact(sessions.requests)}
             </div>
-            <div>
-              <div className="whitespace-nowrap text-[68px] font-semibold leading-[0.94] tracking-[-0.015em]" style={{ ...PROP_NUMS, color: INK.ink }}>
-                {fmtNumber(avgRequests)}
-              </div>
-              <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
-                requests per thread
-              </div>
+            <div className="mt-[14px] text-[24px] leading-none" style={{ color: INK.muted }}>
+              requests across conversations
             </div>
           </div>
         )}

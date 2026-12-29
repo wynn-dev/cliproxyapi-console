@@ -205,13 +205,14 @@ function ValueHint({ summary, labels }: { summary: UsageSummary; labels: Credent
     <Tooltip>
       <TooltipTrigger asChild>
         <span tabIndex={0} className="cursor-default">
-          {top && summary.byCredential.length > 1 ? `${labels.get(top.key)?.label ?? 'One account'} served ${fmtUsd(top.value)}` : `List prices as of ${PRICES_AS_OF}`}
+          {top && summary.byCredential.length > 1 ? `${labels.get(top.key)?.label ?? 'One account'} served ${fmtUsd(top.value)}` : `List prices checked ${PRICES_AS_OF}`}
         </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-80 space-y-1.5">
         <p>
-          What this traffic would have cost at the providers' public API prices as of {PRICES_AS_OF}. Claude fast mode counts at the
-          standard price and cache writes at the 5-minute rate, so the real figure would be at least this.
+          What this traffic would have cost at the providers' public API prices, checked {PRICES_AS_OF}. Announced price changes
+          count from the day they start. Claude fast mode counts at the standard price and cache writes at the 5-minute rate, so the
+          real figure would be at least this.
         </p>
         {missing.length > 0 && (
           <p>

@@ -639,6 +639,26 @@ describe('usage_requests', () => {
     }
   })
 
+  test('prices each request by its own time across a price change, in all three tools', async () => {
+    const change = Date.parse('2027-01-01T00:00:00Z')
+    // 1M in and 0.2M out: $1.50 before the change, $3 after.
+    for (const ts of [change - 20 * HOUR, change - 1, change, change + 20 * HOUR]) {
+      addReq({ ts, sessionId: 'flash', provider: 'antigravity', model: 'gemini-3.8-flash', input: 1_000_000, output: 200_000 })
+    }
+    const now = change + DAY
+    const range = { from: '2026-12-31T00:00:00Z', to: '2027-01-02T00:00:00Z' }
+    const summary = await mcpUsageSummary({ ...range, includeSeries: true }, CALLER_KEY, now)
+    assert.equal(summary.totals.valueUsd, 9)
+    assert.equal(summary.byModel[0].valueUsd, 9)
+    assert.equal(summary.series?.points.reduce((n, p) => n + p.valueUsd, 0), 9)
+    const { sessions } = await mcpUsageSessions(range, CALLER_KEY, now)
+    assert.deepEqual(sessions.map((s) => s.valueUsd), [9])
+    for (const sortBy of ['recent', 'cost'] as const) {
+      const { requests } = await mcpUsageRequests({ ...range, sortBy }, CALLER_KEY, now)
+      assert.deepEqual(requests.map((r) => r.valueUsd), [3, 3, 1.5, 1.5], sortBy)
+    }
+  })
+
   test('agrees between SQL cost sort and JS valuation for response_model and response_service_tier', async () => {
     // Gemini 4 Neon priority tier = 1.8x ($3/M in, $15/M out -> 1M in + 1M out = $32.40)
     addReq({

@@ -141,7 +141,7 @@ function WeekCard({ summary: s, names }: { summary: ShareSummary; names: string[
       </div>
       <div className="space-y-1">
         <div className="text-2xl font-semibold tracking-tight">{valueHeadline(s.value, s.planPrice)}</div>
-        <div className="text-xs text-muted-foreground">At public API list prices as of {PRICES_AS_OF}</div>
+        <div className="text-xs text-muted-foreground">At public API list prices, checked {PRICES_AS_OF}</div>
         <UnpricedNote summary={s} />
       </div>
       <div className="grid grid-cols-[auto_1fr_auto] gap-3">

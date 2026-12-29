@@ -10,7 +10,8 @@ History is kept forever unless you set [`USAGE_RETENTION_DAYS`](running.md#optio
 
 The value shown is what the traffic would have cost at the providers' public API list prices. It is not a bill. Claude,
 OpenAI and Gemini models are priced, including Claude models served through Antigravity. A model or service tier that
-isn't in the [price list](../server/api-prices.ts) gets no price rather than a guess.
+isn't in the [price list](../server/api-prices.ts) gets no price rather than a guess. When a provider announces a price
+change, each request is valued at the price in force when it was made.
 
 ## Lost prompt caches
 

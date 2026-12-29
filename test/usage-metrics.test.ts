@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { LONG_CONTEXT_STEPS, apiValue, normalizeModel, priceFor } from '../server/api-prices.ts'
+import { LONG_CONTEXT_STEPS, MODEL_PRICES, type PricedTokens, apiValue as apiValueAt, normalizeModel, priceFor } from '../server/api-prices.ts'
 import { fmtSuccessRate, fmtTokenBreakdown } from '../src/lib/format.ts'
 
 const M = 1_000_000
+/** The price on a day before any announced change. */
+const apiValue = (model: string, tier: string, t: PricedTokens, band = 0) => apiValueAt(model, tier, Date.UTC(2026, 11, 1), t, band)
 const none = { uncached: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
 
 describe('fmtSuccessRate', () => {
@@ -110,6 +112,32 @@ describe('API pricing and model normalization', () => {
     assert.equal(apiValue('gemini-3.1-pro-preview', '', { ...none, uncached: M, cacheRead: M, output: M }, bandAbove200k), 22.4)
     assert.equal(apiValue('gemini-2.5-pro', '', { ...none, uncached: M, cacheRead: M, output: M }, bandBelow200k), 11.375)
     assert.equal(apiValue('gemini-2.5-pro', '', { ...none, uncached: M, cacheRead: M, output: M }, bandAbove200k), 17.75)
+  })
+
+  test('prices Gemini 3.6 and 3.8 Flash by the time of the request', () => {
+    const change = Date.parse('2027-01-01T00:00:00Z')
+    for (const model of ['gemini-3.8-flash', 'gemini-3.6-flash-high']) {
+      for (const [ts, input, output, read] of [
+        [change - 1, 0.75, 3.75, 0.075],
+        [change, 1.5, 7.5, 0.15],
+      ] as const) {
+        assert.equal(apiValueAt(model, '', ts, { ...none, uncached: M }), input)
+        assert.equal(apiValueAt(model, '', ts, { ...none, output: M }), output)
+        assert.ok(Math.abs(apiValueAt(model, '', ts, { ...none, cacheRead: M })! - read) < 1e-12)
+        assert.equal(apiValueAt(model, 'batch', ts, { ...none, uncached: M }), input / 2)
+      }
+    }
+  })
+
+  test('prices GPT-6.2 Astra Ultrafast by the time of the request, other tiers unchanged', () => {
+    const change = Date.parse('2027-03-01T08:00:00Z') // midnight Pacific
+    const at = (tier: string, ts: number) => apiValueAt('gpt-6.2-astra', tier, ts, { ...none, uncached: M })
+    assert.deepEqual([at('ultrafast', change - 1), at('ultrafast', change)], [24, 48])
+    for (const tier of ['', 'batch', 'fast', 'priority']) assert.equal(at(tier, change), at(tier, change - 1), tier)
+  })
+
+  test('price changes start on a usage slot boundary, so no summed slot mixes two prices', () => {
+    for (const p of MODEL_PRICES) if (p.next) assert.equal(p.next.from % 900_000, 0, p.label)
   })
 
   test('leaves specialized audio/image/live Gemini models unpriced rather than mispricing them', () => {

@@ -585,16 +585,16 @@ function where(f: UsageFilter) {
 /** The same filter for turned-away requests, which never reached a credential or succeeded. */
 const whereTurnedAway = (f: UsageFilter) => filterSql(f, [(!!f.authIndex || f.authIndices !== undefined || f.status === 'ok') && '0'])
 
-// API-price value of an attempt, or NULL without a price, for SQL: node:sqlite calls back into JS per row.
+// API-price value of an attempt at `ts`, or NULL without a price, for SQL: node:sqlite calls back into JS per row.
 // `band` is how many LONG_CONTEXT_STEPS its input exceeded (BAND).
-db.function('api_value', { deterministic: true }, (model, tier, uncached, cacheRead, cacheWrite, output, reasoning, band) => {
+db.function('api_value', { deterministic: true }, (model, tier, ts, uncached, cacheRead, cacheWrite, output, reasoning, band) => {
   const tokens = { uncached: Number(uncached), cacheRead: Number(cacheRead), cacheWrite: Number(cacheWrite), output: Number(output), reasoning: Number(reasoning) }
-  return apiValue(String(model), String(tier), tokens, Number(band)) ?? null
+  return apiValue(String(model), String(tier), Number(ts), tokens, Number(band)) ?? null
 })
 const PRICE_MODEL = "COALESCE(NULLIF(response_model, ''), model)"
 const PRICE_TIER = "COALESCE(NULLIF(response_service_tier, ''), service_tier)"
 const BAND = LONG_CONTEXT_STEPS.map((n) => `(input_tokens > ${n})`).join(' + ') || '0'
-export const VALUE = `api_value(${PRICE_MODEL}, ${PRICE_TIER},
+export const VALUE = `api_value(${PRICE_MODEL}, ${PRICE_TIER}, ts,
   MAX(input_tokens - cached_tokens - cache_write_tokens, 0), cached_tokens, cache_write_tokens, output_tokens, reasoning_tokens, ${BAND})`
 
 // ---------------------------------------------------------------------------------------------
@@ -604,7 +604,8 @@ export const VALUE = `api_value(${PRICE_MODEL}, ${PRICE_TIER},
 // rather than every attempt: a busy install records tens of thousands a day, and summing them all
 // for each refresh of the Usage page took seconds. Triggers mark the slots a write touches dirty and
 // rollUp sums them again, in the background (scheduleRollUp) or before a summary reads them. Value
-// is left as tokens per price model, tier and band, so it follows the current prices.
+// is left as tokens per price model, tier and band, so it follows the price list. Price changes start
+// on a slot boundary (ModelPrice.next), so a slot's start prices everything in it.
 
 export const SLOT = 900_000
 const ROLLUP_COLUMNS = `slot, model, provider, api_key, auth_index, user_agent, price_model, price_tier, band, ok, away,
@@ -885,7 +886,7 @@ export function withUsageRows<T>(f: UsageFilter, read: () => T, ms = SLOT): T {
   }
   db.exec('DROP TABLE IF EXISTS temp.usage_rows')
   db.prepare(
-    `CREATE TEMP TABLE usage_rows AS SELECT *, api_value(price_model, price_tier, uncached, cached, cache_write, output, reasoning, band) AS value
+    `CREATE TEMP TABLE usage_rows AS SELECT *, api_value(price_model, price_tier, slot, uncached, cached, cache_write, output, reasoning, band) AS value
      FROM (${parts.join(' UNION ALL ')}) WHERE ${clauses.join(' AND ')}`,
   ).run(params)
   try {
@@ -1048,6 +1049,7 @@ export function usageRequests(f: UsageFilter, limit: number, before?: { ts: numb
        ORDER BY ts DESC, id DESC LIMIT ?`,
     )
     .all(...w.params, ...ta.params, limit) as unknown as ({
+      ts: number
       model: string
       responseModel: string
       serviceTier: string
@@ -1063,7 +1065,7 @@ export function usageRequests(f: UsageFilter, limit: number, before?: { ts: numb
     const model = r.responseModel || r.model
     const band = LONG_CONTEXT_STEPS.filter((n) => r.input > n).length
     const tokens = { uncached: Math.max(0, r.input - r.cached - r.cacheWrite), cacheRead: r.cached, cacheWrite: r.cacheWrite, output: r.output, reasoning: r.reasoning }
-    return { ...r, value: r.turnedAway ? null : (apiValue(model, r.responseServiceTier || r.serviceTier, tokens, band) ?? null) }
+    return { ...r, value: r.turnedAway ? null : (apiValue(model, r.responseServiceTier || r.serviceTier, r.ts, tokens, band) ?? null) }
   })
 }
 

@@ -77,7 +77,7 @@ describe('API pricing and model normalization', () => {
   test('prices Gemini 4 Neon (including 5% cache read and effort variants)', () => {
     const row = priceFor('gemini-4-neon')
     assert.equal(row?.label, 'Gemini 4 Neon')
-    for (const alias of ['gemini-4-neon-high', 'gemini-4-neon-low', 'gemini-4-neon-xhigh', 'gemini-api://gemini-4-neon-high']) {
+    for (const alias of ['gemini-4-neon-high', 'gemini-4-neon-low', 'gemini-4-neon-xhigh', 'gemini-api://gemini-4-neon-high', 'gemini-4-neon-c']) {
       assert.equal(priceFor(alias), row, alias)
     }
     assert.equal(apiValue('gemini-4-neon-high', 'auto', { ...none, uncached: M }), 3)
@@ -116,7 +116,7 @@ describe('API pricing and model normalization', () => {
 
   test('prices Gemini 3.6 and 3.8 Flash by the time of the request', () => {
     const change = Date.parse('2027-01-01T00:00:00Z')
-    for (const model of ['gemini-3.8-flash', 'gemini-3.6-flash-high']) {
+    for (const model of ['gemini-3.8-flash', 'gemini-3.8-flash-tiered', 'gemini-3.6-flash-high']) {
       for (const [ts, input, output, read] of [
         [change - 1, 0.75, 3.75, 0.075],
         [change, 1.5, 7.5, 0.15],
@@ -129,11 +129,40 @@ describe('API pricing and model normalization', () => {
     }
   })
 
-  test('prices GPT-6.2 Astra Ultrafast by the time of the request, other tiers unchanged', () => {
+  test('prices GPT-6.2 Sol input, output and caching above and below the long-context threshold', () => {
+    for (const [tokens, input, output, read, write] of [
+      [272_000, 2, 10, 0.1, 2.5],
+      [272_001, 4, 15, 0.2, 5],
+    ]) {
+      const band = LONG_CONTEXT_STEPS.filter((n) => tokens > n).length
+      const price = (t: PricedTokens) => apiValue('gpt-6.2-sol', '', t, band)
+      assert.equal(price({ ...none, uncached: M }), input)
+      assert.equal(price({ ...none, output: M }), output)
+      assert.equal(price({ ...none, cacheRead: M }), read)
+      assert.equal(price({ ...none, cacheWrite: M }), write)
+    }
+  })
+
+  test('prices GPT-6.2 Astra and Sol Ultrafast by the time of the request, other tiers unchanged', () => {
     const change = Date.parse('2027-03-01T08:00:00Z') // midnight Pacific
-    const at = (tier: string, ts: number) => apiValueAt('gpt-6.2-astra', tier, ts, { ...none, uncached: M })
-    assert.deepEqual([at('ultrafast', change - 1), at('ultrafast', change)], [24, 48])
-    for (const tier of ['', 'batch', 'fast', 'priority']) assert.equal(at(tier, change), at(tier, change - 1), tier)
+    for (const [model, input] of [['gpt-6.2-astra', 8], ['gpt-6.2-sol', 2]] as const) {
+      const at = (tier: string, ts: number) => apiValueAt(model, tier, ts, { ...none, uncached: M })
+      assert.equal(at('ultrafast', change - 1), input * 3)
+      assert.equal(at('ultrafast', change), input * 6)
+      for (const ts of [change - 1, change]) {
+        assert.equal(at('', ts), input)
+        assert.equal(at('batch', ts), input / 2)
+        assert.equal(at('fast', ts), input * 2)
+        assert.equal(at('priority', ts), input * 2)
+        assert.equal(at('flex', ts), undefined)
+      }
+    }
+  })
+
+  test('leaves unlisted variants of priced models unpriced', () => {
+    for (const model of ['gemini-4-neon-x', 'gemini-3.8-flash-tts', 'gpt-6.2-sol-mini']) {
+      assert.equal(priceFor(model), undefined, model)
+    }
   })
 
   test('price changes start on a usage slot boundary, so no summed slot mixes two prices', () => {

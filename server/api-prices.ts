@@ -61,6 +61,18 @@ const FLEX = { flex: 0.5, batch: 0.5 }
 const FAST = { ...FLEX, fast: 2, priority: 2 }
 const ULTRAFAST = { ...FAST, ultrafast: 6 }
 
+// GPT-6.2 Astra and Sol: developers.openai.com/api/docs/pricing, read 2026-12-29.
+// CPA doesn't report cache lifetime, so use 30m writes. Both support Batch but not Flex.
+const GPT_62_RATES = {
+  cacheRead: 0.05,
+  cacheWrite: 1.25,
+  tiers: { batch: 0.5, fast: 2, priority: 2, ultrafast: 3 },
+  longContext: OPENAI_LONG,
+  note: 'Promotional Ultrafast price through 2027-02-28 (6× starting 2027-03-01)',
+  // The page says Pacific time.
+  next: { from: Date.parse('2027-03-01T00:00:00-08:00'), tiers: { batch: 0.5, fast: 2, priority: 2, ultrafast: 6 } },
+}
+
 export const MODEL_PRICES: ModelPrice[] = [
   // Read from the pricing page on 2026-11-10; the rest of the list was not checked again then.
   { models: ['claude-fable-5.2', 'claude-mythos-5.2'], label: 'Claude Fable and Mythos 5.2', provider: 'anthropic', input: 8, output: 40, cacheRead: 0.025 },
@@ -76,23 +88,11 @@ export const MODEL_PRICES: ModelPrice[] = [
   { models: ['claude-haiku-4.5'], label: 'Claude Haiku 4.5', provider: 'anthropic', input: 1, output: 5 },
   { models: ['claude-3.5-haiku'], label: 'Claude Haiku 3.5', provider: 'anthropic', input: 0.8, output: 4 },
 
-  // GPT-6.3 and 6.2 Astra: developers.openai.com/api/docs/pricing, read 2026-12-12.
-  // Use 30m cache writes. Both support Batch but not Flex; only 6.2 lists Ultrafast.
+  // GPT-6.3 Astra: developers.openai.com/api/docs/pricing, read 2026-12-12.
+  // Use 30m cache writes. Supports Batch but not Flex or Ultrafast.
   { models: ['gpt-6.3-astra'], label: 'GPT-6.3 Astra', provider: 'openai', input: 8, output: 40, cacheRead: 0.05, cacheWrite: 1.25, tiers: { batch: 0.5, fast: 2, priority: 2 }, longContext: OPENAI_LONG },
-  {
-    models: ['gpt-6.2-astra'],
-    label: 'GPT-6.2 Astra',
-    provider: 'openai',
-    input: 8,
-    output: 40,
-    cacheRead: 0.05,
-    cacheWrite: 1.25,
-    tiers: { batch: 0.5, fast: 2, priority: 2, ultrafast: 3 },
-    longContext: OPENAI_LONG,
-    note: 'Promotional Ultrafast price through 2027-02-28 (6× starting 2027-03-01)',
-    // The page says Pacific time.
-    next: { from: Date.parse('2027-03-01T00:00:00-08:00'), tiers: { batch: 0.5, fast: 2, priority: 2, ultrafast: 6 } },
-  },
+  { models: ['gpt-6.2-astra'], label: 'GPT-6.2 Astra', provider: 'openai', input: 8, output: 40, ...GPT_62_RATES },
+  { models: ['gpt-6.2-sol'], label: 'GPT-6.2 Sol', provider: 'openai', input: 2, output: 10, ...GPT_62_RATES },
   { models: ['gpt-6-astra'], label: 'GPT-6 Astra', provider: 'openai', input: 10, output: 50, cacheWrite: 1.25, tiers: ULTRAFAST, longContext: OPENAI_LONG },
   { models: ['gpt-6.1-sol'], label: 'GPT-6.1 Sol', provider: 'openai', input: 2, output: 10, cacheRead: 0.05, cacheWrite: 1.25, tiers: ULTRAFAST, longContext: OPENAI_LONG },
   { models: ['gpt-6-sol'], label: 'GPT-6 Sol', provider: 'openai', input: 2, output: 10, cacheWrite: 1.25, tiers: FAST, longContext: OPENAI_LONG },
@@ -143,11 +143,11 @@ export const MODEL_PRICES: ModelPrice[] = [
   // Read from ai.google.dev/gemini-api/docs/pricing (and cloud.google.com/vertex-ai/generative-ai/pricing
   // for Gemini 2.5 Pro and Flash) on 2026-12-10; the rest of the list was not checked again then.
   { models: ['gemini-4-carbon', 'gemini-4-argon'], label: 'Gemini 4 Carbon and Argon', provider: 'google', input: 4, output: 20, cacheRead: 0.05 },
-  // Antigravity also returns gemini-4-neon-s for gemini-4-neon-low.
-  { models: ['gemini-4-neon', 'gemini-4-neon-s'], label: 'Gemini 4 Neon', provider: 'google', input: 3, output: 15, cacheRead: 0.05 },
+  // Antigravity returns -s and -c for Neon. Google lists one Neon rate (checked 2026-12-29).
+  { models: ['gemini-4-neon', 'gemini-4-neon-s', 'gemini-4-neon-c'], label: 'Gemini 4 Neon', provider: 'google', input: 3, output: 15, cacheRead: 0.05 },
   { models: ['gemini-4-hydrogen'], label: 'Gemini 4 Hydrogen', provider: 'google', input: 1.5, output: 7.5, cacheRead: 0.05 },
   {
-    models: ['gemini-3.8-flash', 'gemini-3.6-flash'],
+    models: ['gemini-3.8-flash', 'gemini-3.8-flash-tiered', 'gemini-3.6-flash'],
     label: 'Gemini 3.6 and 3.8 Flash',
     provider: 'google',
     input: 0.75,

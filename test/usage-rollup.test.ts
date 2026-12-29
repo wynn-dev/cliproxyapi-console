@@ -7,7 +7,7 @@ import { after, beforeEach, describe, test } from 'node:test'
 // paths are fixed when env.ts loads, so point the data dir at a scratch dir before importing.
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'cpa-rollup-test-'))
 process.env.CPA_CONSOLE_DATA = data
-const { db, usageFacets, usageSummary } = await import('../server/usage.ts')
+const { apiKeySpend, db, usageFacets, usageRequests, usageSummary } = await import('../server/usage.ts')
 
 after(() => fs.rmSync(data, { recursive: true, force: true }))
 
@@ -168,5 +168,33 @@ describe('usage rollup', () => {
     // Gemini 3.1 Pro >200k: 0.25M * $4 + 0.001M * $18 = $1.018
     // GPT-5.4 >272k:        0.3M * $5 + 0.001M * $22.5 = $1.5225
     assert.ok(Math.abs(rolled.totals.value - 2.5405) < 1e-9, `got ${rolled.totals.value}`)
+  })
+
+  test('a range across a price change prices each request by its own time', () => {
+    const change = Date.parse('2027-01-01T00:00:00Z')
+    const model = 'gemini-3.8-flash'
+    const near = (got: number | null, want: number) => assert.ok(got !== null && Math.abs(got - want) < 1e-9, `got ${got}, want ${want}`)
+    // 1M in and 0.2M out: $1.50 before the change, $3 after.
+    for (const ts of [change - 20 * HOUR, change - 1, change, change + 20 * HOUR]) add({ ts, model, input: 1_000_000, output: 200_000 })
+
+    const rolled = summary(change - 24 * HOUR, change + 24 * HOUR)
+    const raw = summary(change - HOUR, change + HOUR)
+    // Ends inside a slot, so the attempts next to the change are summed outside the rollup.
+    const cut = summary(change - 24 * HOUR, change + 60_000)
+    assert.ok(rolled.bucketMs >= SLOT && raw.bucketMs < SLOT && cut.bucketMs >= SLOT)
+    near(rolled.totals.value, 9)
+    near(raw.totals.value, 4.5)
+    near(cut.totals.value, 6)
+    for (const rows of [rolled.byModel, rolled.byProvider, rolled.byCredential, rolled.byApiKey]) {
+      assert.equal(rows.length, 1)
+      near(rows[0].value, 9)
+    }
+    near(summary(change - 24 * HOUR, change).totals.value, 3)
+    near(summary(change, change + 24 * HOUR).totals.value, 6)
+
+    const list = usageRequests({ from: change - 24 * HOUR, to: change + 24 * HOUR }, 10)
+    assert.equal(list.length, 4)
+    for (const [i, want] of [3, 3, 1.5, 1.5].entries()) near(list[i].value, want)
+    near(apiKeySpend('a', { day: change, week: change - HOUR, month: change - 24 * HOUR }).month, 9)
   })
 })

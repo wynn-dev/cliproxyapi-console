@@ -47,6 +47,12 @@ export interface ModelPrice {
   /** A request with more input tokens than `above` (cache included) is billed at these multipliers in full. */
   longContext?: { above: number; input: number; output: number }
   note?: string
+  /**
+   * An announced price change: the fields that differ for requests made at or after `from` (epoch ms).
+   * Midnight in the time zone the pricing page names, or UTC when it names none. Usage is summed in
+   * 15-minute slots before it is priced, so `from` must be a multiple of 15 minutes.
+   */
+  next?: { from: number } & Partial<Pick<ModelPrice, 'input' | 'output' | 'tiers'>>
 }
 
 const OPENAI_LONG = { above: 272_000, input: 2, output: 1.5 }
@@ -84,6 +90,8 @@ export const MODEL_PRICES: ModelPrice[] = [
     tiers: { batch: 0.5, fast: 2, priority: 2, ultrafast: 3 },
     longContext: OPENAI_LONG,
     note: 'Promotional Ultrafast price through 2027-02-28 (6× starting 2027-03-01)',
+    // The page says Pacific time.
+    next: { from: Date.parse('2027-03-01T00:00:00-08:00'), tiers: { batch: 0.5, fast: 2, priority: 2, ultrafast: 6 } },
   },
   { models: ['gpt-6-astra'], label: 'GPT-6 Astra', provider: 'openai', input: 10, output: 50, cacheWrite: 1.25, tiers: ULTRAFAST, longContext: OPENAI_LONG },
   { models: ['gpt-6.1-sol'], label: 'GPT-6.1 Sol', provider: 'openai', input: 2, output: 10, cacheRead: 0.05, cacheWrite: 1.25, tiers: ULTRAFAST, longContext: OPENAI_LONG },
@@ -145,6 +153,8 @@ export const MODEL_PRICES: ModelPrice[] = [
     input: 0.75,
     output: 3.75,
     note: 'Promotional price through 2026-12-31 ($1.50 / $7.50 starting 2027-01-01)',
+    // Read again on 2026-12-29. The page gives no time zone, so UTC.
+    next: { from: Date.parse('2027-01-01T00:00:00Z'), input: 1.5, output: 7.5 },
   },
   { models: ['gemini-3.5-flash-lite'], label: 'Gemini 3.5 Flash-Lite', provider: 'google', input: 0.3, output: 2.5 },
   {
@@ -217,11 +227,12 @@ export function tierMultiplier(p: ModelPrice, tier: string) {
 }
 
 /**
- * What these tokens cost at list price, in USD, or undefined when the model or its tier has no
- * price. `band` is how many LONG_CONTEXT_STEPS the requests' input exceeded.
+ * What these tokens cost at the list price of `ts`, when the request was made, in USD, or undefined
+ * when the model or its tier has no price. `band` is how many LONG_CONTEXT_STEPS the requests' input exceeded.
  */
-export function apiValue(model: string, tier: string, t: PricedTokens, band = 0) {
-  const p = priceFor(model)
+export function apiValue(model: string, tier: string, ts: number, t: PricedTokens, band = 0) {
+  const listed = priceFor(model)
+  const p = listed?.next && ts >= listed.next.from ? { ...listed, ...listed.next } : listed
   const tierMul = p && tierMultiplier(p, tier)
   if (!p || tierMul === undefined) return
   const d = PROVIDER_DEFAULTS[p.provider]
